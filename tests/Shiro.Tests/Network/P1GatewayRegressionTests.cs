@@ -412,5 +412,42 @@ namespace Shiro.Tests
             AppSettings.WebServer.Set("AllowGetAccounts", "false");
             AppSettings.WebServer.Set("AllowGetCookie", "false");
         }
+
+        [Fact]
+        public async Task CodeQL_SendKestrelResponseAsync_AuthenticatesBeforePayloadSizeCheck_AndRejectsOversizedAuthorizedPayload()
+        {
+            const string pass = "GatewaySecret99";
+            AppSettings.WebSocketPassword = pass;
+            AppSettings.WebServer.Set("AllowExternalConnections", "false");
+            AppSettings.WebServer.Set("EveryRequestRequiresPassword", "false");
+
+            // 1. Oversized ContentLength without valid auth must fail authentication (401), never 413 and never read body.
+            var unauthHttp = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            unauthHttp.Connection.RemoteIpAddress = IPAddress.Loopback;
+            unauthHttp.Request.Host = new Microsoft.AspNetCore.Http.HostString("localhost", 7963);
+            unauthHttp.Request.Path = "/SetAlias";
+            unauthHttp.Request.ContentLength = (256 * 1024) + 1;
+            unauthHttp.Request.Body = new ThrowingReadStream();
+
+            string unauthResp = await AccountApiDispatcher.Instance.SendKestrelResponseAsync(unauthHttp);
+            Assert.Equal(401, unauthHttp.Response.StatusCode);
+            Assert.Contains("Invalid Password", unauthResp, StringComparison.OrdinalIgnoreCase);
+
+            // 2. Oversized ContentLength with valid X-Shiro-Auth header must return 413 without reading the body stream.
+            var authOversizedHttp = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            authOversizedHttp.Connection.RemoteIpAddress = IPAddress.Loopback;
+            authOversizedHttp.Request.Host = new Microsoft.AspNetCore.Http.HostString("localhost", 7963);
+            authOversizedHttp.Request.Path = "/SetAlias";
+            authOversizedHttp.Request.Headers["X-Shiro-Auth"] = pass;
+            authOversizedHttp.Request.ContentLength = (256 * 1024) + 1;
+            authOversizedHttp.Request.Body = new ThrowingReadStream();
+
+            string oversizedResp = await AccountApiDispatcher.Instance.SendKestrelResponseAsync(authOversizedHttp);
+            Assert.Equal(413, authOversizedHttp.Response.StatusCode);
+            Assert.Contains("Payload too large", oversizedResp, StringComparison.OrdinalIgnoreCase);
+
+            // 3. ValidateWebSocketAuth throws ArgumentNullException on null context (fail-closed without user-controlled branch).
+            Assert.Throws<ArgumentNullException>(() => AccountApiDispatcher.Instance.ValidateWebSocketAuth(null!));
+        }
     }
 }

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using Shiro.Services;
 using Xunit;
 
@@ -104,14 +105,24 @@ namespace Shiro.Tests
             Assert.DoesNotContain("super_secret_jwt_token_value", formatted);
         }
 
+        public static IEnumerable<object[]> TelegramTokenRedactionCases()
+        {
+            const string botId9 = "123456789";
+            string secret35 = string.Concat("AA", "FakeTestToken_0123456789abcdef012");
+            string secret34 = string.Concat("AA", "FakeTestToken_0123456789abcdef01");
+            string secret35Dash = string.Concat("AA", "FakeTestToken_0123456789abcdef01-");
+
+            yield return new object[] { $"Telegram API call failed for {botId9}:{secret35}!", secret35, "[REDACTED_TELEGRAM_TOKEN]" };
+            yield return new object[] { "1234567890:AbCdEfGhIjKlMnOpQrStUvWxYz012345678", "AbCdEfGhIjKlMnOpQrStUvWxYz012345678", "[REDACTED_TELEGRAM_TOKEN]" };
+            yield return new object[] { "bot_auth=123456789012:ZzYyXxWwVvUuTtSsRrQqPpOoNnMmLlKk_12", "ZzYyXxWwVvUuTtSsRrQqPpOoNnMmLlKk_12", "[REDACTED_TELEGRAM_TOKEN]" };
+            yield return new object[] { $"token={botId9}:{secret34}!", secret34, "[REDACTED]" };
+            yield return new object[] { $"https://api.telegram.org/bot{botId9}:{secret35}/getMe", secret35, "[REDACTED_TELEGRAM_TOKEN]" };
+            yield return new object[] { $"bot failed {botId9}:{secret35Dash} done", secret35Dash, "[REDACTED_TELEGRAM_TOKEN]" };
+            yield return new object[] { $"{botId9}:{secret35Dash}", secret35Dash, "[REDACTED_TELEGRAM_TOKEN]" };
+        }
+
         [Theory]
-        [InlineData("Telegram API call failed for 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX!", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX", "[REDACTED_TELEGRAM_TOKEN]")]
-        [InlineData("1234567890:AbCdEfGhIjKlMnOpQrStUvWxYz012345678", "AbCdEfGhIjKlMnOpQrStUvWxYz012345678", "[REDACTED_TELEGRAM_TOKEN]")]
-        [InlineData("bot_auth=123456789012:ZzYyXxWwVvUuTtSsRrQqPpOoNnMmLlKk_12", "ZzYyXxWwVvUuTtSsRrQqPpOoNnMmLlKk_12", "[REDACTED_TELEGRAM_TOKEN]")]
-        [InlineData("token=123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw!", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "[REDACTED]")]
-        [InlineData("https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX/getMe", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawX", "[REDACTED_TELEGRAM_TOKEN]")]
-        [InlineData("bot failed 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw- done", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-", "[REDACTED_TELEGRAM_TOKEN]")]
-        [InlineData("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw-", "[REDACTED_TELEGRAM_TOKEN]")]
+        [MemberData(nameof(TelegramTokenRedactionCases))]
         public void LogRedactor_StandaloneTelegramTokenWithoutBotPrefix_IsRedacted(string raw, string secretPart, string expectedMarker)
         {
             Assert.True(LogRedactor.MayContainSensitiveData(raw.AsSpan()));

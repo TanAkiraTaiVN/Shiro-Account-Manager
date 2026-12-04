@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 
@@ -79,13 +80,8 @@ namespace Shiro.Services
 
         public async Task<string> SendKestrelResponseAsync(HttpContext context)
         {
+            ArgumentNullException.ThrowIfNull(context);
             var req = context.Request;
-
-            if (req.ContentLength > MaxRequestBodySizeBytes)
-            {
-                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                return WebServerResponse("Payload too large (max 256 KB)", false);
-            }
 
             var (isV2, absolutePath, method) = NormalizeRoute(req.Path.Value);
 
@@ -113,36 +109,11 @@ namespace Shiro.Services
                 return authError;
             }
 
-            string body = string.Empty;
-            if (req.ContentLength > 0 || req.Body.CanRead)
+            var (body, payloadTooLarge) = await ReadBoundedRequestBodyAsync(req, context.RequestAborted).ConfigureAwait(false);
+            if (payloadTooLarge)
             {
-                using var ms = new MemoryStream();
-                byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(4096);
-                try
-                {
-                    int totalRead = 0;
-                    int read;
-                    while ((read = await req.Body.ReadAsync(buffer.AsMemory(), context.RequestAborted).ConfigureAwait(false)) > 0)
-                    {
-                        totalRead += read;
-                        if (totalRead > MaxRequestBodySizeBytes)
-                        {
-                            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                            return WebServerResponse("Payload too large (max 256 KB)", false);
-                        }
-                        ms.Write(buffer, 0, read);
-                    }
-                    body = ms.TryGetBuffer(out ArraySegment<byte> seg) && seg.Array != null
-                        ? Encoding.UTF8.GetString(seg.Array, seg.Offset, seg.Count)
-                        : Encoding.UTF8.GetString(ms.ToArray());
-                }
-                finally
-                {
-                    Array.Clear(buffer, 0, buffer.Length);
-                    System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
-                    if (ms.TryGetBuffer(out ArraySegment<byte> msSeg) && msSeg.Array != null)
-                        Array.Clear(msSeg.Array, msSeg.Offset, msSeg.Count);
-                }
+                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                return WebServerResponse("Payload too large (max 256 KB)", false);
             }
 
             var apiCtx = new ApiRequestContext
@@ -160,7 +131,46 @@ namespace Shiro.Services
                 SetContentType = type => context.Response.ContentType = type
             };
 
-            return await ProcessAuthenticatedRequestAsync(apiCtx, headerPass, queryPass).ConfigureAwait(false);
+            return await DispatchGatewayRequestAsync(apiCtx, headerPass, queryPass).ConfigureAwait(false);
+        }
+
+        private static async Task<(string Body, bool PayloadTooLarge)> ReadBoundedRequestBodyAsync(
+            HttpRequest req,
+            CancellationToken cancellationToken)
+        {
+            if (req.ContentLength > MaxRequestBodySizeBytes)
+                return (string.Empty, true);
+
+            if (!(req.ContentLength > 0 || req.Body.CanRead))
+                return (string.Empty, false);
+
+            using var ms = new MemoryStream();
+            byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(4096);
+            try
+            {
+                int totalRead = 0;
+                int read;
+                while ((read = await req.Body.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    totalRead += read;
+                    if (totalRead > MaxRequestBodySizeBytes)
+                        return (string.Empty, true);
+
+                    ms.Write(buffer, 0, read);
+                }
+
+                string body = ms.TryGetBuffer(out ArraySegment<byte> seg) && seg.Array != null
+                    ? Encoding.UTF8.GetString(seg.Array, seg.Offset, seg.Count)
+                    : Encoding.UTF8.GetString(ms.ToArray());
+                return (body, false);
+            }
+            finally
+            {
+                Array.Clear(buffer, 0, buffer.Length);
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+                if (ms.TryGetBuffer(out ArraySegment<byte> msSeg) && msSeg.Array != null)
+                    Array.Clear(msSeg.Array, msSeg.Offset, msSeg.Count);
+            }
         }
 
         private static string? EvaluateGatewayAuth(
@@ -236,7 +246,7 @@ namespace Shiro.Services
 
         public bool ValidateWebSocketAuth(HttpContext context)
         {
-            if (context == null) return false;
+            ArgumentNullException.ThrowIfNull(context);
 
             bool isLocal = context.Connection.RemoteIpAddress != null &&
                            IPAddress.IsLoopback(context.Connection.RemoteIpAddress);
@@ -285,10 +295,10 @@ namespace Shiro.Services
             if (authError != null)
                 return authError;
 
-            return await ProcessAuthenticatedRequestAsync(req, headerPass, queryPass).ConfigureAwait(false);
+            return await DispatchGatewayRequestAsync(req, headerPass, queryPass).ConfigureAwait(false);
         }
 
-        private async Task<string> ProcessAuthenticatedRequestAsync(ApiRequestContext req, string? headerPass, string? queryPass)
+        private async Task<string> DispatchGatewayRequestAsync(ApiRequestContext req, string? headerPass, string? queryPass)
         {
             bool v2 = req.IsV2;
             string absolutePath = req.AbsolutePath;
