@@ -1,0 +1,69 @@
+name: Dependabot Lockfile Sync
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "Directory.Packages.props"
+      - "**/packages.lock.json"
+      - "**/*.csproj"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch to synchronize packages.lock.json on"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sync-lockfiles:
+    name: Sync packages.lock.json (win-x64)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.actor == 'dependabot[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.event.pull_request.head.ref, 'dependabot/nuget/')
+      )
+
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.ref || inputs.branch || github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.102'
+
+      - name: Regenerate packages.lock.json for win-x64
+        shell: pwsh
+        run: dotnet restore "Shiro.sln" --runtime win-x64 /p:SelfContained=true --force-evaluate
+
+      - name: Verify locked-mode restore
+        shell: pwsh
+        run: dotnet restore "Shiro.sln" --runtime win-x64 /p:SelfContained=true --locked-mode
+
+      - name: Commit and push updated lockfiles
+        shell: pwsh
+        env:
+          TARGET_BRANCH: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.ref || inputs.branch || github.ref_name }}
+        run: |
+          $status = git status --porcelain -- src/Shiro/packages.lock.json tests/Shiro.Tests/packages.lock.json
+          if (-not $status) {
+            Write-Host "packages.lock.json files are already up to date."
+            exit 0
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- src/Shiro/packages.lock.json tests/Shiro.Tests/packages.lock.json
+          git commit -m "chore(deps): sync packages.lock.json for win-x64 locked restore"
+          git push origin "HEAD:$env:TARGET_BRANCH"
