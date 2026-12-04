@@ -1,12 +1,6 @@
 name: Dependabot Lockfile Sync
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    paths:
-      - "Directory.Packages.props"
-      - "**/packages.lock.json"
-      - "**/*.csproj"
   workflow_dispatch:
     inputs:
       branch:
@@ -24,19 +18,12 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (
-        github.actor == 'dependabot[bot]' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        startsWith(github.event.pull_request.head.ref, 'dependabot/nuget/')
-      )
 
     steps:
       - name: Checkout target branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.ref || inputs.branch || github.ref_name }}
+          ref: ${{ inputs.branch || github.ref_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install .NET 10 SDK
@@ -55,7 +42,7 @@ jobs:
       - name: Commit and push updated lockfiles
         shell: pwsh
         env:
-          TARGET_BRANCH: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.ref || inputs.branch || github.ref_name }}
+          TARGET_BRANCH: ${{ inputs.branch || github.ref_name }}
         run: |
           $status = git status --porcelain -- src/Shiro/packages.lock.json tests/Shiro.Tests/packages.lock.json
           if (-not $status) {

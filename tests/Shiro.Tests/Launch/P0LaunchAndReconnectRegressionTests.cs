@@ -506,35 +506,43 @@ namespace Shiro.Tests
         }
 
         [Fact]
-        public void AutoReconnectService_HandleProcessExit_WhenJoinFailsOrThrows_SetsNeedsRetryAndIsActive()
+        public async Task AutoReconnectService_HandleProcessExit_WhenJoinFailsOrThrows_SetsNeedsRetryAndIsActive()
         {
-            var ini = new IniFile();
-            var general = ini["General"];
-            general.Set(AppSettingsKeys.General.AutoReconnect, "true");
-            using var settingsScope = AppServices.Override<ISettingsService>(general);
-
-            int callCount = 0;
-            using var svc = new AutoReconnectService(TimeSpan.FromHours(1))
+            RobloxRateLimitCoordinator.Instance.ResetBackoff();
+            try
             {
-                MaxRetries = 5,
-                TestReconnectDelayMsOverride = 10,
-                TestJoinServerOverride = _ => Interlocked.Increment(ref callCount) == 1
-                    ? Task.FromResult("Failed")
-                    : Task.FromException<string>(new InvalidOperationException("sim join failure"))
-            };
+                var ini = new IniFile();
+                var general = ini["General"];
+                general.Set(AppSettingsKeys.General.AutoReconnect, "true");
+                using var settingsScope = AppServices.Override<ISettingsService>(general);
 
-            var accFail = new Account { Username = "RetryFailUser", UserID = 7201 };
-            svc.RegisterSession(accFail, 1818, processId: 0, nowUtcOverride: DateTime.UtcNow.AddMinutes(-1));
-            Assert.True(svc.TryGetSession("RetryFailUser", out var sFail));
-            svc.HandleProcessExit(sFail!);
-            Assert.True(SpinWait.SpinUntil(() => sFail!.NeedsRetry && sFail.IsActive, TimeSpan.FromSeconds(3)));
+                int callCount = 0;
+                using var svc = new AutoReconnectService(TimeSpan.FromHours(1))
+                {
+                    MaxRetries = 5,
+                    TestReconnectDelayMsOverride = 10,
+                    TestJoinServerOverride = _ => Interlocked.Increment(ref callCount) == 1
+                        ? Task.FromResult("Failed")
+                        : Task.FromException<string>(new InvalidOperationException("sim join failure"))
+                };
 
-            var accThrow = new Account { Username = "RetryThrowUser", UserID = 7202 };
-            svc.RegisterSession(accThrow, 1818, processId: 0, nowUtcOverride: DateTime.UtcNow.AddMinutes(-1));
-            Assert.True(svc.TryGetSession("RetryThrowUser", out var sThrow));
-            svc.HandleProcessExit(sThrow!);
-            Assert.True(SpinWait.SpinUntil(() => sThrow!.NeedsRetry && sThrow.IsActive, TimeSpan.FromSeconds(3)));
-            Assert.Equal(2, Volatile.Read(ref callCount));
+                var accFail = new Account { Username = "RetryFailUser", UserID = 7201 };
+                svc.RegisterSession(accFail, 1818, processId: 0, nowUtcOverride: DateTime.UtcNow.AddMinutes(-1));
+                Assert.True(svc.TryGetSession("RetryFailUser", out var sFail));
+                svc.HandleProcessExit(sFail!);
+                Assert.True(await AsyncWaitHelper.WaitUntilAsync(() => sFail!.NeedsRetry && sFail.IsActive, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(15)));
+
+                var accThrow = new Account { Username = "RetryThrowUser", UserID = 7202 };
+                svc.RegisterSession(accThrow, 1818, processId: 0, nowUtcOverride: DateTime.UtcNow.AddMinutes(-1));
+                Assert.True(svc.TryGetSession("RetryThrowUser", out var sThrow));
+                svc.HandleProcessExit(sThrow!);
+                Assert.True(await AsyncWaitHelper.WaitUntilAsync(() => sThrow!.NeedsRetry && sThrow.IsActive, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(15)));
+                Assert.Equal(2, Volatile.Read(ref callCount));
+            }
+            finally
+            {
+                RobloxRateLimitCoordinator.Instance.ResetBackoff();
+            }
         }
     }
 }

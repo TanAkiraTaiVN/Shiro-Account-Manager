@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Avalonia;
@@ -19,6 +21,7 @@ using Shiro.AvaloniaUI.Controls;
 using Shiro.AvaloniaUI.Views;
 using Shiro.AvaloniaUI.Views.Panels;
 using Shiro.Services;
+using Shiro.Tests.TestInfrastructure;
 using Shiro.ViewModels;
 using Xunit;
 
@@ -73,7 +76,11 @@ namespace Shiro.Tests.Ui
             ToastService.ResetAllForTesting();
             typeof(MainWindow).GetProperty(nameof(MainWindow.Instance))?.SetValue(null, _prevWindow);
             if (Directory.Exists(_tempDir))
-                Directory.Delete(_tempDir, recursive: true);
+            {
+                try { Directory.Delete(_tempDir, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
 
         [Fact]
@@ -283,6 +290,8 @@ namespace Shiro.Tests.Ui
                 new Account { UserID = 701, Username = "GlassPlayer", Group = "VIP", RobuxBalance = 500, Valid = true, SecurityToken = "t701" },
                 new Account { UserID = 702, Username = "GlassAlt", Group = "Default", RobuxBalance = 120, Valid = true, SecurityToken = "t702" }));
 
+            using var fakeHttp = CreateNoOpAvatarHttpClient();
+            SharedHttpClient.SetTestClient("default", fakeHttp);
             MainWindow? window = null;
             try
             {
@@ -352,6 +361,7 @@ namespace Shiro.Tests.Ui
             {
                 window?.Close();
                 Dispatcher.UIThread.RunJobs();
+                SharedHttpClient.ResetTestClient("default");
             }
         }
 
@@ -385,6 +395,8 @@ namespace Shiro.Tests.Ui
             using var repoScope = AppServices.Override<IAccountRepository>(CreateMockRepo(
                 new Account { UserID = 801, Username = "PillPlayer", Valid = true, SecurityToken = "t801" }));
 
+            using var fakeHttp = CreateNoOpAvatarHttpClient();
+            SharedHttpClient.SetTestClient("default", fakeHttp);
             MainWindow? window = null;
             try
             {
@@ -488,8 +500,12 @@ namespace Shiro.Tests.Ui
             {
                 window?.Close();
                 Dispatcher.UIThread.RunJobs();
+                SharedHttpClient.ResetTestClient("default");
             }
         }
+
+        private static HttpClient CreateNoOpAvatarHttpClient() =>
+            new(new FakeHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"data\":[]}") }));
 
         private static ISettingsService CreateMockSettings(Dictionary<string, string?> store)
         {
