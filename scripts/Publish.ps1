@@ -56,7 +56,7 @@ Write-Host "Restoring locked packages for $Runtime..."
 & dotnet restore $project --runtime $Runtime --locked-mode /p:SelfContained=true
 Assert-ExitCode 'dotnet restore'
 
-$modeDesc = if ($Aot) { "(Native AOT)" } else { "(ReadyToRun SingleFile)" }
+$modeDesc = if ($Aot) { "(Native AOT)" } else { "(SingleFile)" }
 Write-Host "Publishing $Configuration/$Runtime to $output $modeDesc..."
 
 $publishArgs = @(

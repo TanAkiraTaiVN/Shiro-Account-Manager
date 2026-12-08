@@ -2,8 +2,8 @@
 .SYNOPSIS
     Shiro Account Manager • Modern PowerShell Startup Script
 .DESCRIPTION
-    Safely applies pending updates, verifies dependencies, and launches
-    the optimized Shiro Account Manager (win-x64) executable.
+    Locates the published Shiro Account Manager (build\Release\Shiro.exe)
+    executable and launches it with any forwarded command-line arguments.
 #>
 [CmdletBinding()]
 param(

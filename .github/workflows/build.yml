@@ -62,18 +62,25 @@ jobs:
           --self-contained true
           --no-restore
           --output "build/Release"
+          /p:PublishDocumentationFiles=false
           /p:PublishSingleFile=true
           /p:IncludeNativeLibrariesForSelfExtract=true
           /p:EnableCompressionInSingleFile=true
 
-      - name: Verify release layout
+      - name: Clean & verify release layout
         shell: pwsh
         run: |
-          $executables = @(Get-ChildItem -LiteralPath "build/Release" -Filter "*.exe" -File)
-          if ($executables.Count -lt 1) {
-            throw "Expected release EXE, found none."
+          Get-ChildItem -LiteralPath "build/Release" -File -Filter "*.xml" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -LiteralPath "build/Release" -File -Filter "*.manifest" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -LiteralPath "build/Release" -File -Filter "*.pdb" | Remove-Item -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath "build/Release/Resources") {
+            Remove-Item -LiteralPath "build/Release/Resources" -Recurse -Force -ErrorAction SilentlyContinue
           }
-          if (-not (Test-Path "build/Release/Shiro.exe")) {
+          $executables = @(Get-ChildItem -LiteralPath "build/Release" -Filter "*.exe" -File)
+          if ($executables.Count -ne 1) {
+            throw "Expected exactly one distributable EXE (Shiro.exe), found: $($executables.Name -join ', ')"
+          }
+          if (-not (Test-Path -LiteralPath "build/Release/Shiro.exe")) {
             throw "Expected release executable 'Shiro.exe' to exist."
           }
 

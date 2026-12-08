@@ -18,7 +18,7 @@ Measured on .NET 10 via Coverlet (`coverage.runsettings`) with the approved excl
 
 ## Approved Coverage Exclusions (`ApprovedCoverageExclusions`)
 
-Only files falling strictly into the categories of generated code, desktop UI presentation, embedded browser controls, or native process interop are permitted in `tests/coverage.runsettings`.
+Only files falling strictly into the categories of generated code, desktop UI presentation, or test harness files are permitted in `tests/coverage.runsettings`.
 
 | Pattern | Category | Rationale |
 |---|---|---|
@@ -27,8 +27,8 @@ Only files falling strictly into the categories of generated code, desktop UI pr
 | `**/App.axaml.cs` | UI Framework | Avalonia application entrypoint and framework lifecycle requiring desktop runtime bootstrap. |
 | `**/AvaloniaUI/**` | UI Presentation | Avalonia visual tree, windowing, and XAML views requiring desktop GUI display context. |
 | `**/tests/**` | Test Harness | Test project source files and mock fixtures excluded from production coverage metrics. |
-| `**/RobloxProcess.cs` | Native Interop | Win32 process interop, memory inspection, and OS handle manipulation requiring a live Roblox game process (pure log parsing and log-reading helpers are extracted into `RobloxProcess.LogPatterns.cs` and `RobloxProcess.LogReader.cs` so Coverlet tracks them). |
-| `**/RobloxWatcher.cs` | Native Interop | Background Win32 process watcher thread polling OS process lifecycle events. |
+
+`Services/Windows/RobloxProcess.cs` and `Services/Windows/RobloxWatcher.cs` are **not** excluded in `tests/coverage.runsettings`; Coverlet tracks both alongside `RobloxProcess.LogPatterns.cs` and `RobloxProcess.LogReader.cs`, and `tests/coverage-floors.json` enforces per-file branch coverage floors (`48%` and `20%`, respectively).
 
 ## Removed Artificial Exclusions
 

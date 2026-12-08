@@ -13,7 +13,12 @@ function WebserverSettings:SetHost(Host)
         self.Host = Host
     end
 end
-function WebserverSettings:SetPort(Port) self.Port = tostring(Port) end
+function WebserverSettings:SetPort(Port)
+    local num = tonumber(Port)
+    if num and num >= 1 and num <= 65535 and math.floor(num) == num then
+        self.Port = tostring(math.floor(num))
+    end
+end
 function WebserverSettings:SetPassword(Password) self.Password = Password or '' end
 
 local HttpService = game:GetService'HttpService'
@@ -141,9 +146,9 @@ function Account:SetAlias(Alias) return POST('SetAlias', self.Username, Alias) e
 function Account:SetDescription(Description) return POST('SetDescription', self.Username, Description) end
 function Account:AppendDescription(Description) return POST('AppendDescription', self.Username, Description) end
 
-function Account:GetField(Field) return GET('GetField', self.Username, 'Field=' .. HttpService:UrlEncode(Field)) end
-function Account:SetField(Field, Value) return GET('SetField', self.Username, 'Field=' .. HttpService:UrlEncode(Field), 'Value=' .. HttpService:UrlEncode(tostring(Value))) end
-function Account:RemoveField(Field) return GET('RemoveField', self.Username, 'Field=' .. HttpService:UrlEncode(Field)) end
+function Account:GetField(Field) return GET('GetField', self.Username, 'Field=' .. HttpService:UrlEncode(tostring(Field or ''))) end
+function Account:SetField(Field, Value) return GET('SetField', self.Username, 'Field=' .. HttpService:UrlEncode(tostring(Field or '')), 'Value=' .. HttpService:UrlEncode(tostring(Value))) end
+function Account:RemoveField(Field) return GET('RemoveField', self.Username, 'Field=' .. HttpService:UrlEncode(tostring(Field or ''))) end
 
 function Account:SetServer(PlaceId, JobId) return GET('SetServer', self.Username, 'PlaceId=' .. HttpService:UrlEncode(tostring(PlaceId)), 'JobId=' .. HttpService:UrlEncode(tostring(JobId))) end
 function Account:SetRecommendedServer(PlaceId) return GET('SetRecommendedServer', self.Username, PlaceId and ('PlaceId=' .. HttpService:UrlEncode(tostring(PlaceId)))) end

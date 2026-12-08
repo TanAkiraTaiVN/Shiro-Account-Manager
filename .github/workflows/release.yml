@@ -65,6 +65,7 @@ jobs:
           --self-contained true
           --no-restore
           --output "build/Release"
+          /p:PublishDocumentationFiles=false
           /p:PublishSingleFile=true
           /p:IncludeNativeLibrariesForSelfExtract=true
           /p:EnableCompressionInSingleFile=true
@@ -73,10 +74,20 @@ jobs:
         shell: pwsh
         run: |
           Set-Location build/Release
-          $exe = Get-ChildItem -Filter "*.exe" | Select-Object -First 1
-          if (-not $exe) {
-            throw "Published executable not found in build/Release"
+          Get-ChildItem -File -Filter "*.xml" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -File -Filter "*.manifest" | Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -File -Filter "*.pdb" | Remove-Item -Force -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath "Resources") {
+            Remove-Item -LiteralPath "Resources" -Recurse -Force -ErrorAction SilentlyContinue
           }
+          $executables = @(Get-ChildItem -Filter "*.exe" -File)
+          if ($executables.Count -ne 1) {
+            throw "Expected exactly one distributable EXE (Shiro.exe), found: $($executables.Name -join ', ')"
+          }
+          if (-not (Test-Path -LiteralPath "Shiro.exe")) {
+            throw "Expected release executable 'Shiro.exe' to exist."
+          }
+          $exe = $executables[0]
           Compress-Archive -Path $exe.FullName -DestinationPath "Shiro-win-x64.zip" -Force
           $zip = Get-Item -LiteralPath "Shiro-win-x64.zip"
           $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe.FullName).Hash.ToLowerInvariant()

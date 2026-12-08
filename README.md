@@ -95,7 +95,7 @@ Sau khi hoàn tất, file thực thi phát hành chuẩn sẽ được tạo t�
 
 ## 📋 Kiểm thử tự động & Coverage Gates (Unit Tests)
 
-Dự án sở hữu bộ test suite tự động với **2,776 test cases** (bao gồm các `[Fact]`, `[AvaloniaFact]` và parameterized `[Theory]` / `[AvaloniaTheory]` cases) bao phủ toàn diện tính toàn vẹn của mã hóa AES-256-GCM / Dual-KDF (PBKDF2-SHA256 600,000 vòng V3 & HKDF-SHA256 V4), bảo mật DPAPI, quản lý hàng đợi mở game, kiến trúc MVVM strongly-typed, engine đồ họa Avalonia UI 12 và cấu hình JSON.
+Dự án sở hữu bộ test suite tự động với **2,807 test cases** (bao gồm các `[Fact]`, `[AvaloniaFact]` và parameterized `[Theory]` / `[AvaloniaTheory]` cases) bao phủ toàn diện tính toàn vẹn của mã hóa AES-256-GCM / Dual-KDF (PBKDF2-SHA256 600,000 vòng V3 & HKDF-SHA256 V4), bảo mật DPAPI, quản lý hàng đợi mở game, kiến trúc MVVM strongly-typed, engine đồ họa Avalonia UI 12 và cấu hình JSON.
 
 Các cổng chất lượng kiểm thử (Coverage Gates) được kiểm tra tự động trong CI/CD pipeline và `ArchitectureTests`:
 - **Overall Line Coverage**: **85.19%** (Ngưỡng yêu cầu: >= 75.0%)
