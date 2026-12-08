@@ -24,7 +24,7 @@ namespace Shiro.Tests.Network
                 capturedBody = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent(PublicGeoHostTestIpJson)
+                    Content = new StringContent("{\"joinScript\":{\"MachineAddress\":\"198.51.113.22\",\"DataCenterId\":999999}}")
                 };
             });
 

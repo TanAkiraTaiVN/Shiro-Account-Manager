@@ -34,6 +34,7 @@ namespace Shiro.Services
         }
 
         private static readonly ConcurrentDictionary<string, string> _geoIpCache = new(StringComparer.OrdinalIgnoreCase);
+        internal static void ClearGeoIpCacheForTests() => _geoIpCache.Clear();
 
         private static string GetIpv4SubnetPrefix(string ip)
         {

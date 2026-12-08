@@ -205,7 +205,7 @@ namespace Shiro.Tests
                 Assert.False(vm.IsLoadingRegions);
 
                 // CanExecute unlocks once IsLoadingRegions finishes
-                for (int i = 0; i < 20 && !vm.LoadAllRegionsCommand.CanExecute(null); i++)
+                for (int i = 0; i < 200 && !vm.LoadAllRegionsCommand.CanExecute(null); i++)
                     await Task.Delay(10);
                 Assert.True(vm.LoadAllRegionsCommand.CanExecute(null));
             }

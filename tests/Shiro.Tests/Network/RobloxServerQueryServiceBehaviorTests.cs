@@ -27,6 +27,7 @@ namespace Shiro.Tests.Network
             RobloxServerQueryService.TestHttpClientFactory = null;
             RobloxServerQueryService.TestPingProbe = null;
             RobloxServerQueryService.TestGeoHttpGetString = null;
+            RobloxServerQueryService.ClearGeoIpCacheForTests();
             RobloxAccountSessionClient.TestHttpClientFactory = null;
             RobloxRateLimitCoordinator.Instance.ResetBackoff();
         }
@@ -36,6 +37,7 @@ namespace Shiro.Tests.Network
             RobloxServerQueryService.TestHttpClientFactory = null;
             RobloxServerQueryService.TestPingProbe = null;
             RobloxServerQueryService.TestGeoHttpGetString = null;
+            RobloxServerQueryService.ClearGeoIpCacheForTests();
             RobloxAccountSessionClient.TestHttpClientFactory = null;
             RobloxRateLimitCoordinator.Instance.ResetBackoff();
         }
