@@ -427,9 +427,15 @@ namespace Shiro.Tests
                 AppDispatcher.CustomDispatcher = action =>
                 {
                     if (Environment.CurrentManagedThreadId == uiThreadId)
+                    {
+                        while (deferredActions.TryDequeue(out var pending))
+                            pending();
                         action();
+                    }
                     else
+                    {
                         deferredActions.Enqueue(action);
+                    }
                 };
 
                 var acc = new Account { Username = "DeferredRegionUser", SecurityToken = "tok", Valid = true };

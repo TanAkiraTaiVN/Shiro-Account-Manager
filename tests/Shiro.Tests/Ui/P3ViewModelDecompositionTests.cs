@@ -371,18 +371,24 @@ namespace Shiro.Tests
             using var bridgeScope = AppServices.Override<IHostUiBridgeService>(mockBridge);
 
             int telemetryRefreshes = 0;
+            var telemetryRefreshed = new TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
             using var vm = new ToolsStatusViewModel(
                 Substitute.For<IAppLogger>(),
                 mockSettings,
-                applyLiveProcessTelemetry: (_, _) => telemetryRefreshes++);
+                applyLiveProcessTelemetry: (_, _) =>
+                {
+                    System.Threading.Interlocked.Increment(ref telemetryRefreshes);
+                    telemetryRefreshed.TrySetResult(true);
+                });
 
             try
             {
                 RobloxProcessService.TestGetRunningRobloxPidsOverride = () => Array.Empty<int>();
                 var asyncCmd = Assert.IsAssignableFrom<IAsyncRelayCommand>(vm.AntiLagBoosterCommand);
                 await asyncCmd.ExecuteAsync(null);
+                await telemetryRefreshed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-                Assert.True(telemetryRefreshes >= 1);
+                Assert.True(System.Threading.Volatile.Read(ref telemetryRefreshes) >= 1);
                 Assert.Equal(LocalizationService.Get("Main.MemoryOptimizedStatus"), vm.StatusMessage);
                 Assert.True(System.Threading.Volatile.Read(ref dispatchCount) >= 1);
             }

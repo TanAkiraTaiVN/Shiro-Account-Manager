@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute;
 using Shiro.Services;
@@ -272,10 +273,15 @@ namespace Shiro.Tests
             using var bridgeScope = AppServices.Override<IHostUiBridgeService>(mockBridge);
 
             int telemetryRefreshes = 0;
+            var telemetryRefreshed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var vm = new Shiro.ViewModels.ToolsStatusViewModel(
                 Substitute.For<IAppLogger>(),
                 mockSettings,
-                applyLiveProcessTelemetry: (_, _) => telemetryRefreshes++);
+                applyLiveProcessTelemetry: (_, _) =>
+                {
+                    Interlocked.Increment(ref telemetryRefreshes);
+                    telemetryRefreshed.TrySetResult(true);
+                });
 
             try
             {
@@ -286,8 +292,9 @@ namespace Shiro.Tests
 
                 RobloxProcessService.TestGetRunningRobloxPidsOverride = () => new[] { Environment.ProcessId };
                 await ((AsyncRelayCommand)vm.AntiLagBoosterCommand).ExecuteAsync(null);
+                await telemetryRefreshed.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-                Assert.True(telemetryRefreshes >= 1);
+                Assert.True(Volatile.Read(ref telemetryRefreshes) >= 1);
                 Assert.False(string.IsNullOrWhiteSpace(vm.StatusMessage));
             }
             finally

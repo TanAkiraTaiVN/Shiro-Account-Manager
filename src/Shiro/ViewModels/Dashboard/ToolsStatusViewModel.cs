@@ -237,13 +237,13 @@ namespace Shiro.ViewModels
         public void RefreshLiveProcessStatus()
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            if (Avalonia.Application.Current != null && Dispatcher.UIThread != null && !Dispatcher.UIThread.CheckAccess())
+            if (AppDispatcher.CustomDispatcher == null && Avalonia.Application.Current != null && Dispatcher.UIThread != null && !Dispatcher.UIThread.CheckAccess())
             {
                 AppDispatcher.Post(RefreshLiveProcessStatus);
                 return;
             }
 
-            if (Avalonia.Application.Current == null)
+            if (AppDispatcher.CustomDispatcher != null || Avalonia.Application.Current == null)
             {
                 int total = RobloxProcessService.GetTotalRunningRobloxCount();
                 List<Account>? inlineModels = total > 0 ? _getAccountModelsSnapshot() : null;

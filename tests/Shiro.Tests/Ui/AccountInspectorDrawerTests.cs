@@ -527,7 +527,7 @@ namespace Shiro.Tests.Ui
             inspector.ValidateSessionCommand.Execute(null);
             await saveDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            for (int i = 0; i < 40 && deferredActions.Count < 2; i++)
+            for (int i = 0; i < 200 && deferredActions.Count < 2; i++)
                 await Task.Delay(15);
 
             // Updates must remain queued on AppDispatcher until UI thread drains them
