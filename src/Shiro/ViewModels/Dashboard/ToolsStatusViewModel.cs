@@ -194,33 +194,17 @@ namespace Shiro.ViewModels
             }
         }
 
-        public int ActiveToolsCount
-        {
-            get
-            {
-                int count = 0;
-                if (IsAntiAfk) count++;
-                if (IsPotatoMode) count++;
-                if (AreWindowsHidden) count++;
-                if (IsSmartMuteActive) count++;
-                if (IsStreamerModeActive) count++;
-                return count;
-            }
-        }
+        public int ActiveToolsCount =>
+            (IsAntiAfk ? 1 : 0) + (IsPotatoMode ? 1 : 0) + (AreWindowsHidden ? 1 : 0) +
+            (IsSmartMuteActive ? 1 : 0) + (IsStreamerModeActive ? 1 : 0);
 
         public bool HasActiveTools => ActiveToolsCount > 0;
 
         public void NotifyToolStatesChanged()
         {
-            OnPropertyChanged(nameof(IsAntiAfk));
-            OnPropertyChanged(nameof(IsPotatoMode));
-            OnPropertyChanged(nameof(AreWindowsHidden));
-            OnPropertyChanged(nameof(IsSmartMuteActive));
-            OnPropertyChanged(nameof(IsStreamerModeEnabled));
-            OnPropertyChanged(nameof(IsStreamerModeActive));
-            OnPropertyChanged(nameof(JobIdMaskChar));
-            OnPropertyChanged(nameof(ActiveToolsCount));
-            OnPropertyChanged(nameof(HasActiveTools));
+            OnPropertyChanged(nameof(IsAntiAfk)); OnPropertyChanged(nameof(IsPotatoMode)); OnPropertyChanged(nameof(AreWindowsHidden));
+            OnPropertyChanged(nameof(IsSmartMuteActive)); OnPropertyChanged(nameof(IsStreamerModeEnabled)); OnPropertyChanged(nameof(IsStreamerModeActive));
+            OnPropertyChanged(nameof(JobIdMaskChar)); OnPropertyChanged(nameof(ActiveToolsCount)); OnPropertyChanged(nameof(HasActiveTools));
         }
 
         public void RefreshStateFromSettings()
@@ -276,26 +260,22 @@ namespace Shiro.ViewModels
                 return;
             }
 
+            _hasPendingRefreshRequest = false;
             List<Account>? models = _getAccountModelsSnapshot();
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    do
+                    int totalRobloxProcs = RobloxProcessService.GetTotalRunningRobloxCount();
+                    Dictionary<Account, int>? runningMap = null;
+                    Dictionary<Account, string>? memoryMap = null;
+                    if (totalRobloxProcs > 0 && models != null && models.Count > 0)
                     {
-                        _hasPendingRefreshRequest = false;
-                        int totalRobloxProcs = RobloxProcessService.GetTotalRunningRobloxCount();
-                        Dictionary<Account, int>? runningMap = null;
-                        Dictionary<Account, string>? memoryMap = null;
-                        if (totalRobloxProcs > 0 && models != null && models.Count > 0)
-                        {
-                            runningMap = RobloxWindowArrangerService.ResolveRunningAccountPids(models);
-                            memoryMap = AccountListFilterController.SampleLiveMemoryTelemetry(runningMap);
-                        }
-
-                        AppDispatcher.Post(() => ApplyLiveProcessStatusResults(totalRobloxProcs, runningMap, memoryMap));
+                        runningMap = RobloxWindowArrangerService.ResolveRunningAccountPids(models);
+                        memoryMap = AccountListFilterController.SampleLiveMemoryTelemetry(runningMap);
                     }
-                    while (_hasPendingRefreshRequest);
+
+                    AppDispatcher.Post(() => ApplyLiveProcessStatusResults(totalRobloxProcs, runningMap, memoryMap));
                 }
                 catch (Exception ex) { _logger.Debug($"[RefreshLiveProcessStatus] Process check error: {ex.Message}"); }
                 finally
@@ -351,13 +331,31 @@ namespace Shiro.ViewModels
 
         private void InitializeCommands()
         {
-            AntiLagBoosterCommand = new RelayCommand(() =>
+            AntiLagBoosterCommand = new AsyncRelayCommand(async () =>
             {
-                var (bytesSaved, count, prioCount) = MemoryOptimizer.OptimizeRobloxClients(true);
-                double mb = bytesSaved / (1024.0 * 1024.0);
-                StatusMessage = (count > 0 || prioCount > 0)
-                    ? LocalizationService.Format("Main.SuperOptimizationSuccess", mb, prioCount)
-                    : LocalizationService.Get("Main.MemoryOptimizedStatus");
+                try
+                {
+                    var (bytesSaved, count, prioCount) = await Task.Run(() =>
+                        MemoryOptimizer.OptimizeRobloxClients(true, forceWorkingSetTrim: true)).ConfigureAwait(false);
+                    double mb = bytesSaved / (1024.0 * 1024.0);
+                    await AppDispatcher.InvokeAsync(() =>
+                    {
+                        if (Volatile.Read(ref _disposed) != 0) return;
+                        StatusMessage = (count > 0 || prioCount > 0)
+                            ? LocalizationService.Format("Main.SuperOptimizationSuccess", mb, prioCount)
+                            : LocalizationService.Get("Main.MemoryOptimizedStatus");
+                        RefreshLiveProcessStatus();
+                    }).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"[AntiLagBoosterCommand] {ex}");
+                    await AppDispatcher.InvokeAsync(() =>
+                    {
+                        if (Volatile.Read(ref _disposed) == 0)
+                            StatusMessage = LocalizationService.Format("Common.ErrorFormat", ex.Message);
+                    }).ConfigureAwait(false);
+                }
             });
 
             ToggleWindowsCommand = new RelayCommand(() =>

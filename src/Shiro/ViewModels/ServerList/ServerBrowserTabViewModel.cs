@@ -241,143 +241,146 @@ namespace Shiro.ViewModels
             }
 
             var cts = ServerListOperationHelper.ReplaceCts(ref _serversCts, createNew: true, "ServerListViewModel.ServersCts")!;
-            ServerListOperationHelper.ReplaceCts(ref _regionsCts, createNew: false, "ServerListViewModel.RegionsCts");
-            ServerListOperationHelper.ReplaceCts(ref _playerSearchCts, createNew: false, "ServerListViewModel.PlayerSearchCts");
-            IsLoadingRegions = false;
-            IsSearchingPlayer = false;
             CancellationToken ct = cts.Token;
-
-            _lastLoadedPlaceId = placeId;
-            IsLoadingServers = true;
-            _setLoadingStatus(LocalizationService.Format("ServerList.FindingServersForPlace", placeId));
-            ClearRawServers();
-            ServerListOperationHelper.ResetCachedServers();
 
             try
             {
-                await Task.Run(async () =>
+                ServerListOperationHelper.ReplaceCts(ref _regionsCts, createNew: false, "ServerListViewModel.RegionsCts");
+                ServerListOperationHelper.ReplaceCts(ref _playerSearchCts, createNew: false, "ServerListViewModel.PlayerSearchCts");
+                IsLoadingRegions = false;
+                IsSearchingPlayer = false;
+
+                _lastLoadedPlaceId = placeId;
+                IsLoadingServers = true;
+                _setLoadingStatus(LocalizationService.Format("ServerList.FindingServersForPlace", placeId));
+                ClearRawServers();
+                ServerListOperationHelper.ResetCachedServers();
+
+                var (totalLoaded, serverListRequestFailed) = await Task.Run(async () =>
                 {
-                    try
+                    var gamesClient = AppServices.RobloxApi.Games;
+                    var vipAuthAccount = ResolveAuthAccount();
+                    Task<List<ServerItemViewModel>?> vipTask = vipAuthAccount != null
+                        ? ServerListOperationHelper.FetchVipServersAsync(gamesClient, vipAuthAccount, placeId, ct)
+                        : Task.FromResult<List<ServerItemViewModel>?>(null);
+
+                    string cursor = "_";
+                    int totalLoaded = 0;
+                    bool failed = false;
+
+                    while (!string.IsNullOrEmpty(cursor) && !ct.IsCancellationRequested)
                     {
-                        var gamesClient = AppServices.RobloxApi.Games;
-                        var vipAuthAccount = ResolveAuthAccount();
-                        Task<List<ServerItemViewModel>?> vipTask = vipAuthAccount != null
-                            ? ServerListOperationHelper.FetchVipServersAsync(gamesClient, vipAuthAccount, placeId, ct)
-                            : Task.FromResult<List<ServerItemViewModel>?>(null);
+                        string url = $"v1/games/{placeId}/servers/public?sortOrder=Asc&limit=100" + (cursor == "_" ? "" : $"&cursor={Uri.EscapeDataString(cursor)}");
+                        RestRequest request = new RestRequest(url, Method.Get);
+                        RestResponse response = await gamesClient.ExecuteAsync(request, ct).ConfigureAwait(false);
+                        if (ct.IsCancellationRequested) break;
 
-                        string cursor = "_";
-                        int totalLoaded = 0;
-
-                        while (!string.IsNullOrEmpty(cursor) && !ct.IsCancellationRequested)
+                        if (!response.IsSuccessful || response.StatusCode != HttpStatusCode.OK || string.IsNullOrEmpty(response.Content))
                         {
-                            string url = $"v1/games/{placeId}/servers/public?sortOrder=Asc&limit=100" + (cursor == "_" ? "" : $"&cursor={Uri.EscapeDataString(cursor)}");
-                            RestRequest request = new RestRequest(url, Method.Get);
-                            RestResponse response = await gamesClient.ExecuteAsync(request, ct).ConfigureAwait(false);
-                            if (ct.IsCancellationRequested) break;
-
-                            if (!response.IsSuccessful || response.StatusCode != HttpStatusCode.OK || string.IsNullOrEmpty(response.Content))
+                            if (totalLoaded == 0)
                             {
-                                if (totalLoaded == 0)
+                                failed = true;
+                                await AppDispatcher.InvokeAsync(() =>
                                 {
-                                    AppDispatcher.Post(() =>
-                                    {
-                                        if (!ct.IsCancellationRequested) _lastLoadedPlaceId = 0;
-                                        if (!ct.IsCancellationRequested)
-                                            _setLoadingStatus(LocalizationService.Format("ServerList.LoadServersFailed", response.StatusCode));
-                                    });
-                                }
-                                break;
+                                    if (!ct.IsCancellationRequested)
+                                        _setLoadingStatus(LocalizationService.Format("ServerList.LoadServersFailed", response.StatusCode));
+                                }).ConfigureAwait(false);
                             }
-
-                            var serverInfo = FastJson.TryDeserialize<ServersInfo>(response.Content, out var sInfo) ? sInfo : null;
-                            if (serverInfo?.data == null || serverInfo.data.Count == 0) break;
-
-                            var batch = new List<ServerItemViewModel>(serverInfo.data.Count);
-                            foreach (var s in serverInfo.data)
-                            {
-                                batch.Add(ServerListOperationHelper.CreatePublicServerItem(s));
-                                totalLoaded++;
-                            }
-                            ServerListOperationHelper.AppendCachedServers(placeId, serverInfo.data);
-
-                            cursor = serverInfo.nextPageCursor ?? string.Empty;
-                            int currentCount = totalLoaded;
-
-                            AppDispatcher.Post(() =>
-                            {
-                                if (ct.IsCancellationRequested) return;
-                                AppendRawServers(batch);
-                                _setLoadingStatus(LocalizationService.Format("ServerList.LoadedServersCount", currentCount));
-                            });
-
-                            if (totalLoaded >= 200) break;
+                            break;
                         }
 
-                        var vipList = await vipTask.ConfigureAwait(false);
-                        if (!ct.IsCancellationRequested && vipList != null && vipList.Count > 0)
-                        {
-                            var realVipList = vipList
-                                .Where(v => v.RawData != null && (!string.IsNullOrEmpty(v.RawData.accessCode) || v.RawData.vipServerId > 0 || !string.IsNullOrEmpty(v.RawData.name)))
-                                .ToList();
-                            if (realVipList.Count > 0)
-                            {
-                                totalLoaded += realVipList.Count;
-                                AppDispatcher.Post(() =>
-                                {
-                                    if (!ct.IsCancellationRequested) PrependRawServers(realVipList);
-                                });
-                            }
-                        }
+                        var serverInfo = FastJson.TryDeserialize<ServersInfo>(response.Content, out var sInfo) ? sInfo : null;
+                        if (serverInfo?.data == null || serverInfo.data.Count == 0) break;
 
-                        AppDispatcher.Post(() =>
+                        var batch = new List<ServerItemViewModel>(serverInfo.data.Count);
+                        foreach (var s in serverInfo.data)
                         {
-                            if (ct.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
-                            _setLoadingStatus(totalLoaded > 0
-                                ? LocalizationService.Format("ServerList.LoadedServersSuccess", totalLoaded)
-                                : LocalizationService.Get("ServerList.NoServersFoundForPlace"));
-                            NotifyServerCounts();
-                            if (totalLoaded > 0) _ = LoadAllRegionsAsync();
-                        });
+                            batch.Add(ServerListOperationHelper.CreatePublicServerItem(s));
+                            totalLoaded++;
+                        }
+                        ServerListOperationHelper.AppendCachedServers(placeId, serverInfo.data);
+
+                        cursor = serverInfo.nextPageCursor ?? string.Empty;
+                        int currentCount = totalLoaded;
+
+                        await AppDispatcher.InvokeAsync(() =>
+                        {
+                            if (ct.IsCancellationRequested) return;
+                            AppendRawServers(batch);
+                            _setLoadingStatus(LocalizationService.Format("ServerList.LoadedServersCount", currentCount));
+                        }).ConfigureAwait(false);
+
+                        if (totalLoaded >= 200) break;
                     }
-                    catch (OperationCanceledException)
+
+                    var vipList = await vipTask.ConfigureAwait(false);
+                    if (!ct.IsCancellationRequested && vipList != null && vipList.Count > 0)
                     {
-                        AppDispatcher.Post(() =>
+                        var realVipList = vipList
+                            .Where(v => v.RawData != null && (!string.IsNullOrEmpty(v.RawData.accessCode) || v.RawData.vipServerId > 0 || !string.IsNullOrEmpty(v.RawData.name)))
+                            .ToList();
+                        if (realVipList.Count > 0)
                         {
-                            if (!ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
-                            _setLoadingStatus(LocalizationService.Get("ServerList.LoadingServersCancelled"));
-                            _lastLoadedPlaceId = 0;
-                            NotifyServerCounts();
-                        });
+                            totalLoaded += realVipList.Count;
+                            await AppDispatcher.InvokeAsync(() =>
+                            {
+                                if (!ct.IsCancellationRequested) PrependRawServers(realVipList);
+                            }).ConfigureAwait(false);
+                        }
                     }
-                    catch (Exception ex)
-                    {
-                        _logger.Error($"[RefreshServersAsync] {ex}");
-                        AppDispatcher.Post(() =>
-                        {
-                            if (!ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
-                            _lastLoadedPlaceId = 0;
-                            _setLoadingStatus(LocalizationService.Format("Common.ErrorFormat", ex.Message));
-                            NotifyServerCounts();
-                        });
-                    }
+
+                    return (totalLoaded, failed);
                 }, ct);
+
+                await AppDispatcher.InvokeAsync(() =>
+                {
+                    if (ct.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
+                    if (totalLoaded > 0)
+                    {
+                        _lastLoadedPlaceId = placeId;
+                        _setLoadingStatus(LocalizationService.Format("ServerList.LoadedServersSuccess", totalLoaded));
+                    }
+                    else
+                    {
+                        if (serverListRequestFailed)
+                            _lastLoadedPlaceId = 0;
+                        else
+                            _setLoadingStatus(LocalizationService.Get("ServerList.NoServersFoundForPlace"));
+                    }
+                    NotifyServerCounts();
+                    if (totalLoaded > 0) _ = ((IAsyncRelayCommand)LoadAllRegionsCommand).ExecuteAsync(null);
+                });
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
-                AppDispatcher.Post(() =>
+                await AppDispatcher.InvokeAsync(() =>
                 {
                     if (!ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
                     _setLoadingStatus(LocalizationService.Get("ServerList.LoadingServersCancelled"));
                     _lastLoadedPlaceId = 0;
+                    NotifyServerCounts();
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"[RefreshServersAsync] {ex}");
+                await AppDispatcher.InvokeAsync(() =>
+                {
+                    if (!ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
+                    _lastLoadedPlaceId = 0;
+                    _setLoadingStatus(LocalizationService.Format("Common.ErrorFormat", ex.Message));
+                    NotifyServerCounts();
                 });
             }
             finally
             {
-                AppDispatcher.Post(() =>
+                await AppDispatcher.InvokeAsync(() =>
                 {
-                    if (!ReferenceEquals(Volatile.Read(ref _serversCts), cts)) return;
-                    IsLoadingServers = false;
-                    NotifyServerCounts();
+                    if (ReferenceEquals(Volatile.Read(ref _serversCts), cts))
+                    {
+                        IsLoadingServers = false;
+                        NotifyServerCounts();
+                    }
                     ServerListOperationHelper.ReleaseFinishedCts(ref _serversCts, cts, "ServerListViewModel.ServersCts");
                 });
             }

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -80,6 +81,8 @@ namespace Shiro.ViewModels
                 durationSeconds: 5.0);
         }
 
+        private static readonly ConcurrentDictionary<Account, byte> ActiveSingleSessionValidations = new(ReferenceEqualityComparer.Instance);
+
         internal static void ValidateSingleSession(
             AccountViewModel? accountVm,
             IAccountRepository repository,
@@ -87,17 +90,36 @@ namespace Shiro.ViewModels
             Action<string> postStatus)
         {
             if (accountVm?.Model == null) return;
+            Account model = accountVm.Model;
+            if (!ActiveSingleSessionValidations.TryAdd(model, 0)) return;
+
             _ = Task.Run(async () =>
             {
-                bool ok = await accountVm.Model.ValidateSessionAsync().ConfigureAwait(false);
-                repository.Save(true);
-                updateValidity(accountVm.Model, ok, true);
-                string shownName = StreamerModeService.GetDisplayUsername(accountVm.Username);
-                postStatus(ok
-                    ? LocalizationService.Format("Main.SessionValidToast", shownName)
-                    : (accountVm.Model.IsBannedOrLocked
-                        ? $"{shownName}: {accountVm.Model.AccountStatusIssue}!"
-                        : LocalizationService.Format("Main.SessionExpiredToast", shownName)));
+                try
+                {
+                    bool ok = await model.ValidateSessionAsync().ConfigureAwait(false);
+                    repository.Save(true);
+                    updateValidity(model, ok, true);
+                    string shownName = StreamerModeService.GetDisplayUsername(accountVm.Username);
+                    postStatus(ok
+                        ? LocalizationService.Format("Main.SessionValidToast", shownName)
+                        : (model.IsBannedOrLocked
+                            ? $"{shownName}: {model.AccountStatusIssue}!"
+                            : LocalizationService.Format("Main.SessionExpiredToast", shownName)));
+                }
+                catch (OperationCanceledException)
+                {
+                    // Expected on cancellation
+                }
+                catch (Exception ex)
+                {
+                    AppServices.Logger.Error($"[ValidateSingleSession] {ex}");
+                    postStatus(LocalizationService.Get("Main.SessionCheckErrorPrefix") + ex.Message);
+                }
+                finally
+                {
+                    ActiveSingleSessionValidations.TryRemove(model, out _);
+                }
             });
         }
 

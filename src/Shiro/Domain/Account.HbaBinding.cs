@@ -91,12 +91,7 @@ namespace Shiro
         [JsonIgnore]
         public string HbaPrivateKey
         {
-            get
-            {
-                MigrateProtectedFieldsFromDictionary();
-                lock (CookieSyncRoot)
-                    return InMemorySecretProtector.Unprotect(_protectedHbaPrivateKey);
-            }
+            get { lock (CookieSyncRoot) { MigrateProtectedFieldsLocked(); return InMemorySecretProtector.Unprotect(_protectedHbaPrivateKey); } }
             set
             {
                 string normalized = value?.Trim() ?? string.Empty;
@@ -112,17 +107,11 @@ namespace Shiro
                         _protectedHbaPrivateKey = hasKey ? InMemorySecretProtector.Protect(normalized) : null;
                         _hasHbaPrivateKey = hasKey;
                     }
-                }
-                lock (FieldsSyncRoot)
-                {
-                    Fields?.Remove(FieldHbaPrivateKey);
-                    if (changed &&
-                        Fields != null &&
-                        Fields.TryGetValue(FieldHbaPublicKey, out string? existingPub) &&
-                        !string.IsNullOrEmpty(existingPub) &&
-                        (string.IsNullOrEmpty(normalized) || !RobloxHbaService.DoPublicAndPrivateKeysMatch(normalized, existingPub)))
+                    lock (FieldsSyncRoot)
                     {
-                        Fields.Remove(FieldHbaPublicKey);
+                        Fields?.Remove(FieldHbaPrivateKey);
+                        if (changed && Fields != null && Fields.TryGetValue(FieldHbaPublicKey, out string? existingPub) && !string.IsNullOrEmpty(existingPub) && (string.IsNullOrEmpty(normalized) || !RobloxHbaService.DoPublicAndPrivateKeysMatch(normalized, existingPub)))
+                            Fields.Remove(FieldHbaPublicKey);
                     }
                 }
                 if (changed && !IsSuppressingDeferredSave)
@@ -130,7 +119,9 @@ namespace Shiro
             }
         }
 
-        internal void MigrateProtectedFieldsFromDictionary()
+        internal void MigrateProtectedFieldsFromDictionary() { lock (CookieSyncRoot) MigrateProtectedFieldsLocked(); }
+
+        private void MigrateProtectedFieldsLocked()
         {
             string? legacyPriv = null;
             lock (FieldsSyncRoot)
@@ -143,12 +134,9 @@ namespace Shiro
             }
             if (!string.IsNullOrEmpty(legacyPriv))
             {
-                lock (CookieSyncRoot)
-                {
-                    if (_protectedHbaPrivateKey == null)
-                        _protectedHbaPrivateKey = InMemorySecretProtector.Protect(legacyPriv);
-                    _hasHbaPrivateKey = _protectedHbaPrivateKey != null;
-                }
+                if (_protectedHbaPrivateKey == null)
+                    _protectedHbaPrivateKey = InMemorySecretProtector.Protect(legacyPriv);
+                _hasHbaPrivateKey = _protectedHbaPrivateKey != null;
             }
         }
 
@@ -159,19 +147,7 @@ namespace Shiro
         [JsonIgnore] public string SessionUserAgent { get => GetProtectedField(FieldSessionUserAgent); set => SetProtectedField(FieldSessionUserAgent, value); }
         [JsonIgnore] public string LastBoundIpSignature { get => GetProtectedField(FieldLastBoundIpSig); set => SetProtectedField(FieldLastBoundIpSig, value); }
         [JsonIgnore]
-        public bool HasHbaBinding
-        {
-            get
-            {
-                bool hasLegacy;
-                lock (FieldsSyncRoot)
-                    hasLegacy = Fields != null && Fields.ContainsKey(FieldHbaPrivateKey);
-                if (hasLegacy)
-                    MigrateProtectedFieldsFromDictionary();
-                lock (CookieSyncRoot)
-                    return _hasHbaPrivateKey;
-            }
-        }
+        public bool HasHbaBinding { get { lock (CookieSyncRoot) { MigrateProtectedFieldsLocked(); return _hasHbaPrivateKey; } } }
 
         private string GetProtectedField(string key)
         {

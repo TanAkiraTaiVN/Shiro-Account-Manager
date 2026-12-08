@@ -71,84 +71,104 @@ namespace Shiro.Services
                 _logger.Warn($"[KestrelWebServer] External connections require a WebServer password (>= {WebAuthPolicy.MinExternalPasswordLength} chars); listening on localhost only.");
             }
 
-            _app = LocalKestrelWebServer.Build("Shiro.WebServer", _port, _allowExternal);
+            var app = LocalKestrelWebServer.Build("Shiro.WebServer", _port, _allowExternal);
+            _app = app;
 
-            _app.Use(async (context, next) =>
+            try
             {
-                string origin = context.Request.Headers["Origin"].ToString();
-                if (!string.IsNullOrEmpty(origin) &&
-                    WebAuthPolicy.IsOriginAllowed(origin, context.Request.Host.Value, _allowExternal))
+                app.Use(async (context, next) =>
                 {
-                    context.Response.Headers.Append("Access-Control-Allow-Origin", origin);
-                    context.Response.Headers.Append("Vary", "Origin");
-                }
-                context.Response.Headers.Append("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
-                context.Response.Headers.Append("Access-Control-Allow-Headers", "Content-Type, X-Shiro-Auth, X-RAM-Auth, Authorization");
-                context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
-                context.Response.Headers.Append("X-Frame-Options", "DENY");
+                    string origin = context.Request.Headers["Origin"].ToString();
+                    if (!string.IsNullOrEmpty(origin) &&
+                        WebAuthPolicy.IsOriginAllowed(origin, context.Request.Host.Value, _allowExternal))
+                    {
+                        context.Response.Headers.Append("Access-Control-Allow-Origin", origin);
+                        context.Response.Headers.Append("Vary", "Origin");
+                    }
+                    context.Response.Headers.Append("Access-Control-Allow-Methods", "POST, GET, OPTIONS");
+                    context.Response.Headers.Append("Access-Control-Allow-Headers", "Content-Type, X-Shiro-Auth, X-RAM-Auth, Authorization");
+                    context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
+                    context.Response.Headers.Append("X-Frame-Options", "DENY");
 
-                if (HttpMethods.IsOptions(context.Request.Method))
+                    if (HttpMethods.IsOptions(context.Request.Method))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status200OK;
+                        return;
+                    }
+
+                    await next();
+                });
+
+                app.UseShiroWebSockets();
+
+                // WebSocket Real-time Event Endpoints
+                app.Map("/ws", HandleWebSocketEndpointAsync);
+                app.Map("/events", HandleWebSocketEndpointAsync);
+                app.Map("/v2/events", HandleWebSocketEndpointAsync);
+
+                // Legacy and v2 REST API Catch-All
+                app.Map("/{**catchAll}", async (HttpContext context) =>
                 {
-                    context.Response.StatusCode = StatusCodes.Status200OK;
-                    return;
-                }
+                    try
+                    {
+                        string result = await _handler(context);
+                        if (!context.Response.HasStarted)
+                        {
+                            if (string.IsNullOrEmpty(context.Response.ContentType))
+                            {
+                                if (result != null && (result.StartsWith("{") || result.StartsWith("[")))
+                                    context.Response.ContentType = "application/json; charset=utf-8";
+                                else
+                                    context.Response.ContentType = "text/plain; charset=utf-8";
+                            }
 
-                await next();
-            });
+                            await context.Response.WriteAsync(result ?? string.Empty);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.Warn($"[KestrelWebServer] Unhandled request exception on {context.Request.Path}: {LogRedactor.Redact(ex.Message)}");
+                        if (!context.Response.HasStarted)
+                        {
+                            bool hideDetails = _allowExternal ||
+                                               context.Connection.RemoteIpAddress == null ||
+                                               !IPAddress.IsLoopback(context.Connection.RemoteIpAddress);
+                            string clientError = hideDetails
+                                ? AccountApiDispatcher.InternalErrorMessage
+                                : LogRedactor.Redact(ex.Message);
+                            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                            context.Response.ContentType = "application/json; charset=utf-8";
+                            await context.Response.WriteAsync(JsonSerializer.Serialize(
+                                new ApiErrorResponse(false, clientError),
+                                ShiroAppJson.Default.ApiErrorResponse));
+                        }
+                    }
+                });
 
-            _app.UseShiroWebSockets();
+                await app.StartAsync(_cts.Token);
 
-            // WebSocket Real-time Event Endpoints
-            _app.Map("/ws", HandleWebSocketEndpointAsync);
-            _app.Map("/events", HandleWebSocketEndpointAsync);
-            _app.Map("/v2/events", HandleWebSocketEndpointAsync);
+                // Hook domain event publishers only after Kestrel binds cleanly
+                AcquireDomainEventHooks();
 
-            // Legacy and v2 REST API Catch-All
-            _app.Map("/{**catchAll}", async (HttpContext context) =>
+                IsRunning = true;
+                _logger.Info($"[KestrelWebServer] ASP.NET Core Kestrel HTTP/WebSocket Gateway started on port {_port} (AllowExternal: {_allowExternal})");
+            }
+            catch (Exception ex)
             {
+                _logger.Warn($"[KestrelWebServer] StartAsync failed: {ex.Message}");
+                ReleaseDomainEventHooks();
+                IsRunning = false;
+                _app = null;
                 try
                 {
-                    string result = await _handler(context);
-                    if (!context.Response.HasStarted)
-                    {
-                        if (string.IsNullOrEmpty(context.Response.ContentType))
-                        {
-                            if (result != null && (result.StartsWith("{") || result.StartsWith("[")))
-                                context.Response.ContentType = "application/json; charset=utf-8";
-                            else
-                                context.Response.ContentType = "text/plain; charset=utf-8";
-                        }
-
-                        await context.Response.WriteAsync(result ?? string.Empty);
-                    }
+                    await app.DisposeAsync().ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch (Exception disposeEx)
                 {
-                    _logger.Warn($"[KestrelWebServer] Unhandled request exception on {context.Request.Path}: {LogRedactor.Redact(ex.Message)}");
-                    if (!context.Response.HasStarted)
-                    {
-                        bool hideDetails = _allowExternal ||
-                                           context.Connection.RemoteIpAddress == null ||
-                                           !IPAddress.IsLoopback(context.Connection.RemoteIpAddress);
-                        string clientError = hideDetails
-                            ? AccountApiDispatcher.InternalErrorMessage
-                            : LogRedactor.Redact(ex.Message);
-                        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-                        context.Response.ContentType = "application/json; charset=utf-8";
-                        await context.Response.WriteAsync(JsonSerializer.Serialize(
-                            new ApiErrorResponse(false, clientError),
-                            ShiroAppJson.Default.ApiErrorResponse));
-                    }
+                    _logger.Debug($"[KestrelWebServer] Failed startup app dispose threw: {disposeEx.Message}");
                 }
-            });
-
-            await _app.StartAsync(_cts.Token);
-
-            // Hook domain event publishers only after Kestrel binds cleanly
-            AcquireDomainEventHooks();
-
-            IsRunning = true;
-            _logger.Info($"[KestrelWebServer] ASP.NET Core Kestrel HTTP/WebSocket Gateway started on port {_port} (AllowExternal: {_allowExternal})");
+                throw;
+            }
         }
 
         private void AcquireDomainEventHooks()

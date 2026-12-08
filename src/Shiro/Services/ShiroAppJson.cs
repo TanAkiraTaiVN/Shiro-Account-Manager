@@ -153,7 +153,12 @@ namespace Shiro.Services
         [property: JsonPropertyName("expectedSellerId")] long expectedSellerId,
         [property: JsonPropertyName("expectedSellerType")] string expectedSellerType,
         [property: JsonPropertyName("idempotencyKey")] string idempotencyKey);
-    internal readonly record struct JoinGameInstancePayload(string gameId, long placeId);
+    internal readonly record struct JoinGameInstancePayload(
+        string gameId,
+        long placeId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? gameJoinAttemptId = null,
+        bool isTeleport = false);
     internal readonly record struct FollowPrivacySettingPayload(string whoCanJoinMeInExperiences);
     internal readonly record struct SetDisplayNamePayload(string newDisplayName);
     internal readonly record struct QuickLoginCodePayload(string code);

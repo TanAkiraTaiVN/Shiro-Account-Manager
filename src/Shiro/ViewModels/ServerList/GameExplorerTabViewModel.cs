@@ -135,8 +135,7 @@ namespace Shiro.ViewModels
                     if (current == null || ReferenceEquals(current, cts))
                         IsSearchingGames = false;
 
-                    if (ReferenceEquals(current, cts))
-                        ServerListOperationHelper.ReleaseFinishedCts(ref _gamesSearchCts, cts, "ServerListViewModel.GamesSearchCts");
+                    ServerListOperationHelper.ReleaseFinishedCts(ref _gamesSearchCts, cts, "ServerListViewModel.GamesSearchCts");
                 });
             }
         }

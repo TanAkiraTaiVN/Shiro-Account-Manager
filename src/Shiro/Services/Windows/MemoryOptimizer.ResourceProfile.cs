@@ -101,6 +101,26 @@ namespace Shiro.Services
         internal static bool ShouldTrimWorkingSetOnSoftRelax(bool aggressiveEnabled)
             => aggressiveEnabled;
 
+        internal static bool ShouldEmptyWorkingSet(
+            long workingSetBytes,
+            bool isForeground,
+            bool allowEmptyWorkingSet,
+            bool forceWorkingSetTrim,
+            long backgroundThresholdBytes = 350L * 1024 * 1024,
+            long foregroundThresholdBytes = ForegroundMaxMemoryThresholdBytes)
+        {
+            if (!allowEmptyWorkingSet)
+                return false;
+
+            if (forceWorkingSetTrim)
+                return true;
+
+            if (isForeground)
+                return workingSetBytes > foregroundThresholdBytes;
+
+            return workingSetBytes > backgroundThresholdBytes || workingSetBytes <= 0;
+        }
+
         internal static bool SoftRelaxWorkingSetCore(
             IntPtr hProcess,
             bool aggressiveTrimEnabled,

@@ -68,7 +68,16 @@ namespace Shiro.Services
         internal static string SanitizeCookie(string? raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-            ReadOnlySpan<char> span = raw.AsSpan().Trim().Trim("'\"").Trim();
+
+            string source = raw;
+            if (source.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+            {
+                source = StripControlLineBreaks(source);
+                if (string.IsNullOrWhiteSpace(source))
+                    return string.Empty;
+            }
+
+            ReadOnlySpan<char> span = source.AsSpan().Trim().Trim("'\"").Trim();
 
             while (span.StartsWith(".ROBLOSECURITY=", StringComparison.OrdinalIgnoreCase) ||
                    span.StartsWith("ROBLOSECURITY=", StringComparison.OrdinalIgnoreCase))
@@ -85,7 +94,32 @@ namespace Shiro.Services
 
             span = span.Trim("'\"").Trim();
             if (span.IsEmpty) return string.Empty;
-            return span.Length == raw.Length ? raw : span.ToString();
+            return span.Length == source.Length ? source : span.ToString();
+        }
+
+        private static string StripControlLineBreaks(string value)
+        {
+            int kept = 0;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c != '\r' && c != '\n' && c != '\0')
+                    kept++;
+            }
+
+            if (kept == 0)
+                return string.Empty;
+
+            return string.Create(kept, value, static (dest, src) =>
+            {
+                int pos = 0;
+                for (int i = 0; i < src.Length; i++)
+                {
+                    char c = src[i];
+                    if (c != '\r' && c != '\n' && c != '\0')
+                        dest[pos++] = c;
+                }
+            });
         }
 
         internal static int GetSessionTokenPayloadLength(string? cookie)

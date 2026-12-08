@@ -158,5 +158,61 @@ namespace Shiro.Tests
             var res2 = AccountDataSerializer.Deserialize(withoutPasswords, out _);
             Assert.Empty(res2);
         }
+
+        [Fact]
+        public void Deserialize_EagerlyMigratesHbaPrivateKeyOutOfFields_InEnvelopeAndLegacyFormats()
+        {
+            const string privateKey = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgTestHbaKeyValue==";
+
+            string envelopeJson = $$"""
+            {
+                "schemaVersion": 1,
+                "accounts": [
+                    {
+                        "Username": "EnvelopeHbaUser",
+                        "UserID": 1001,
+                        "Fields": {
+                            "HbaPrivateKey": "{{privateKey}}",
+                            "CustomNote": "keep-me"
+                        }
+                    }
+                ]
+            }
+            """;
+
+            var envelopeAccounts = AccountDataSerializer.Deserialize(Encoding.UTF8.GetBytes(envelopeJson), out bool envelopeMigration);
+            Assert.False(envelopeMigration);
+            Assert.Single(envelopeAccounts);
+            var envAcc = envelopeAccounts[0];
+            Assert.False(envAcc.Fields.ContainsKey("HbaPrivateKey"));
+            Assert.Equal("keep-me", envAcc.Fields["CustomNote"]);
+            Assert.False(envAcc.IsDirty);
+            Assert.True(envAcc.HasHbaBinding);
+            Assert.Equal(privateKey, envAcc.HbaPrivateKey);
+
+            byte[] reserialized = AccountDataSerializer.Serialize(envelopeAccounts, includePasswords: true);
+            Assert.Contains(privateKey, Encoding.UTF8.GetString(reserialized), StringComparison.Ordinal);
+
+            string legacyJson = $$"""
+            [
+                {
+                    "Username": "LegacyHbaUser",
+                    "UserID": 1002,
+                    "Fields": {
+                        "HbaPrivateKey": "  {{privateKey}}  "
+                    }
+                }
+            ]
+            """;
+
+            var legacyAccounts = AccountDataSerializer.Deserialize(Encoding.UTF8.GetBytes(legacyJson), out bool legacyMigration);
+            Assert.True(legacyMigration);
+            Assert.Single(legacyAccounts);
+            var legAcc = legacyAccounts[0];
+            Assert.False(legAcc.Fields.ContainsKey("HbaPrivateKey"));
+            Assert.False(legAcc.IsDirty);
+            Assert.True(legAcc.HasHbaBinding);
+            Assert.Equal(privateKey, legAcc.HbaPrivateKey);
+        }
     }
 }

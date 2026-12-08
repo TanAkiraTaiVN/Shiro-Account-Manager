@@ -93,5 +93,30 @@ namespace Shiro.Tests
             Assert.True(updated);
             Assert.Equal(validCookie, acc.SecurityToken);
         }
+
+        [Fact]
+        public void SanitizeCookie_StripsEmbeddedCarriageReturnNewlineAndNull_KeepingHttpHeaderValid()
+        {
+            const string expected = "_|WARNING:-DO-NOT-SHARE-THIS.--cleanToken123";
+            string malformed = $".ROBLOSECURITY=\"_|WARNING:-DO-NOT-SHARE\r\n-THIS.--clean\0Token\n123\r\"; Domain=.roblox.com; Path=/";
+
+            string sanitized = Account.SanitizeCookie(malformed);
+            Assert.Equal(expected, sanitized);
+            Assert.Equal(string.Empty, Account.SanitizeCookie("\r\n\0  "));
+
+            var acc = new Account
+            {
+                Username = "CookieHeaderUser",
+                UserID = 4242,
+                BrowserTrackerID = "12345678901",
+                SecurityToken = malformed
+            };
+            Assert.Equal(expected, acc.SecurityToken);
+
+            string header = acc.BuildCookieHeaderValue();
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://www.roblox.com/");
+            req.Headers.Add("Cookie", header);
+            Assert.Contains($".ROBLOSECURITY={expected}", header, StringComparison.Ordinal);
+        }
     }
 }

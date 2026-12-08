@@ -192,17 +192,45 @@ namespace Shiro.Tests
             settings.Get<bool>(AppSettingsKeys.General.AggressiveRamTrimming, false).Returns(false);
 
             using var settingsScope = AppServices.Override<ISettingsService>(settings);
-            RobloxProcessService.TestGetRunningRobloxPidsOverride = () => new[] { Environment.ProcessId };
-
-            var (_, _, prioChanged) = MemoryOptimizer.OptimizeRobloxClients(lowerPriority: true, forceWorkingSetTrim: false);
-            Assert.Equal(0, prioChanged);
-
-            if (OperatingSystem.IsWindows())
+            using var selfProc = Process.GetCurrentProcess();
+            var origPrio = OperatingSystem.IsWindows() ? selfProc.PriorityClass : ProcessPriorityClass.Normal;
+            bool prevThrottlerEnabled = RobloxBackgroundThrottlerService.Instance.IsEnabled;
+            int prevThrottlerFps = RobloxBackgroundThrottlerService.Instance.TargetBackgroundFps;
+            try
             {
-                // Verify WindowService never requested defaultValue=true for AutoLowerProcessPriority
-                RobloxWindowService.HideAllWindows();
-                RobloxWindowService.ShowAllWindows();
-                settings.DidNotReceive().Get<bool>(AppSettingsKeys.General.AutoLowerProcessPriority, true);
+                RobloxBackgroundThrottlerService.Instance.IsEnabled = false;
+                if (OperatingSystem.IsWindows())
+                {
+                    selfProc.PriorityClass = ProcessPriorityClass.Normal;
+                    MemoryOptimizer.DisableEcoQoS(selfProc.Handle);
+                    MemoryOptimizer.SetProcessMemoryPriorityNative(selfProc.Handle, isForeground: true);
+                }
+
+                RobloxProcessService.TestGetRunningRobloxPidsOverride = () => new[] { Environment.ProcessId };
+
+                var (_, _, prioChanged) = MemoryOptimizer.OptimizeRobloxClients(lowerPriority: true, forceWorkingSetTrim: false);
+                Assert.Equal(0, prioChanged);
+
+                if (OperatingSystem.IsWindows())
+                {
+                    // Verify WindowService never requested defaultValue=true for AutoLowerProcessPriority
+                    RobloxWindowService.HideAllWindows();
+                    RobloxWindowService.ShowAllWindows();
+                    settings.DidNotReceive().Get<bool>(AppSettingsKeys.General.AutoLowerProcessPriority, true);
+                }
+            }
+            finally
+            {
+                RobloxProcessService.TestGetRunningRobloxPidsOverride = null;
+                RobloxBackgroundThrottlerService.Instance.IsEnabled = prevThrottlerEnabled;
+                RobloxBackgroundThrottlerService.Instance.TargetBackgroundFps = prevThrottlerFps;
+                if (OperatingSystem.IsWindows())
+                {
+                    SafeExecuteHelper.Try(() => selfProc.PriorityClass = origPrio);
+                    MemoryOptimizer.DisableEcoQoS(selfProc.Handle);
+                    MemoryOptimizer.SetProcessMemoryPriorityNative(selfProc.Handle, isForeground: true);
+                }
+                MemoryOptimizer.ResetStatsForTests();
             }
         }
 

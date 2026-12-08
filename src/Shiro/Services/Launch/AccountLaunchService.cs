@@ -49,10 +49,11 @@ namespace Shiro.Services
         internal static void AddDirectGameArguments(ProcessStartInfo launchInfo, string ticket, string joinUrl, string? browserTrackerId = null)
         {
             foreach (var a in new[] { "--app", "-t", ticket, "-j", joinUrl }) launchInfo.ArgumentList.Add(a);
-            if (!string.IsNullOrWhiteSpace(browserTrackerId))
+            string safeTracker = RobloxDirectLauncher.SanitizeBrowserTrackerId(browserTrackerId);
+            if (!string.IsNullOrEmpty(safeTracker))
             {
                 launchInfo.ArgumentList.Add("-b");
-                launchInfo.ArgumentList.Add(browserTrackerId.Trim());
+                launchInfo.ArgumentList.Add(safeTracker);
             }
         }
 
@@ -273,7 +274,7 @@ namespace Shiro.Services
                     joinVip = true;
                     accessCode = string.Empty;
 
-                    RestRequest request = AppServices.AccountApiService.MakeRequest(account, string.Format("/games/{0}?privateServerLinkCode={1}", placeId, linkCode), Method.Get)
+                    RestRequest request = AppServices.AccountApiService.MakeRequest(account, string.Format("/games/{0}?privateServerLinkCode={1}", placeId, Uri.EscapeDataString(linkCode)), Method.Get)
                         .AddHeader("X-CSRF-TOKEN", token)
                         .AddHeader("Referer", $"https://www.roblox.com/games/{placeId}/");
 
@@ -302,7 +303,9 @@ namespace Shiro.Services
                 }
 
                 long launchTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                string safeJob = RobloxDirectLauncher.SanitizeJobId(jobId); string joinUrl;
+                string safeJob = RobloxDirectLauncher.SanitizeJobId(jobId);
+                string safeTracker = RobloxDirectLauncher.SanitizeBrowserTrackerId(account.BrowserTrackerID);
+                string joinUrl;
 
                 if (joinVip)
                 {
@@ -313,10 +316,10 @@ namespace Shiro.Services
                 else if (followUser)
                     joinUrl = $"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestFollowUser&userId={placeId}";
                 else
-                    joinUrl = $"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(safeJob) ? "" : "Job")}&browserTrackerId={account.BrowserTrackerID}&placeId={placeId}{(string.IsNullOrEmpty(safeJob) ? "" : "&gameId=" + Uri.EscapeDataString(safeJob))}&isPlayTogetherGame=false";
+                    joinUrl = $"https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame{(string.IsNullOrEmpty(safeJob) ? "" : "Job")}&browserTrackerId={safeTracker}&placeId={placeId}{(string.IsNullOrEmpty(safeJob) ? "" : "&gameId=" + Uri.EscapeDataString(safeJob))}&isPlayTogetherGame=false";
 
                 string nativeLaunchUri =
-                    $"roblox-player:1+launchmode:play+gameinfo:{ticket}+launchtime:{launchTime}+placelauncherurl:{Uri.EscapeDataString(joinUrl)}+browsertrackerid:{account.BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
+                    $"roblox-player:1+launchmode:play+gameinfo:{ticket}+launchtime:{launchTime}+placelauncherurl:{Uri.EscapeDataString(joinUrl)}+browsertrackerid:{safeTracker}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
 
                 Exception? launchException = null;
                 int nativePid = 0;
@@ -324,8 +327,8 @@ namespace Shiro.Services
                 {
                     DateTime launchStartedUtc = DateTime.UtcNow;
                     nativePid = TestStartNativeGameOverride != null
-                        ? await TestStartNativeGameOverride(nativeLaunchUri, ticket, joinUrl, account.Username, account.BrowserTrackerID, account.SecurityToken, cancellationToken).ConfigureAwait(false)
-                        : await StartNativeGameAsync(nativeLaunchUri, ticket, joinUrl, account.Username, account.BrowserTrackerID, account.SecurityToken, cancellationToken).ConfigureAwait(false);
+                        ? await TestStartNativeGameOverride(nativeLaunchUri, ticket, joinUrl, account.Username, safeTracker, account.SecurityToken, cancellationToken).ConfigureAwait(false)
+                        : await StartNativeGameAsync(nativeLaunchUri, ticket, joinUrl, account.Username, safeTracker, account.SecurityToken, cancellationToken).ConfigureAwait(false);
                     CompleteNativeLaunchObservation(account, nativePid, launchStartedUtc);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

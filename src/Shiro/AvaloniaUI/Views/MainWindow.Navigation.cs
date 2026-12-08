@@ -136,7 +136,11 @@ namespace Shiro.AvaloniaUI.Views
 
             UpdateNavActiveIndicator(animate: shouldAnimate);
             if (shouldAnimate && activeView != null)
+            {
                 RunChromeViewEntrance(activeView);
+                if (activeView == ViewDashboard)
+                    ViewModel?.ToolsStatus.RefreshLiveProcessStatus();
+            }
             else if (activeView != null)
                 ResetChromeViewVisual(activeView);
         }

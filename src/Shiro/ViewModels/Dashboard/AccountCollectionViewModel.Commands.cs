@@ -174,14 +174,22 @@ namespace Shiro.ViewModels
 
             ClearSearchCommand = new RelayCommand(() => SearchText = string.Empty);
 
-            CheckSessionsCommand = new RelayCommand(() =>
+            CheckSessionsCommand = new AsyncRelayCommand(async () =>
             {
                 try
                 {
-                    _ = Task.Run(async () =>
+                    await Task.Run(async () =>
                         await AppServices.AccountWorkflowService.CheckAllSessionsAsync(this, PostStatusMessage).ConfigureAwait(false));
                 }
-                catch (Exception ex) { _setStatus(LocalizationService.Get("Main.SessionCheckErrorPrefix") + ex.Message); }
+                catch (OperationCanceledException)
+                {
+                    // Expected on cancellation
+                }
+                catch (Exception ex)
+                {
+                    AppServices.Logger.Error($"[CheckSessionsCommand] {ex}");
+                    PostStatusMessage(LocalizationService.Get("Main.SessionCheckErrorPrefix") + ex.Message);
+                }
             });
 
             ReLoginAllExpiredCommand = new RelayCommand(() => AccountCollectionCommandActions.ReLoginAllExpired(_accounts, _setStatus));

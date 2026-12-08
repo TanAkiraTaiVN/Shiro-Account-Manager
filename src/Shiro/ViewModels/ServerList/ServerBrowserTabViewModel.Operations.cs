@@ -163,7 +163,7 @@ namespace Shiro.ViewModels
             {
                 var parallelOptions = new ParallelOptions
                 {
-                    MaxDegreeOfParallelism = 4,
+                    MaxDegreeOfParallelism = 2,
                     CancellationToken = ct
                 };
 
@@ -173,7 +173,7 @@ namespace Shiro.ViewModels
                     await LoadRegionCoreAsync(server, token);
                 });
 
-                AppDispatcher.Post(() =>
+                await AppDispatcher.InvokeAsync(() =>
                 {
                     if (!ReferenceEquals(Volatile.Read(ref _regionsCts), cts)) return;
                     if (SortMode is ServerSortMode.PingAsc or ServerSortMode.PingDesc)
@@ -183,18 +183,27 @@ namespace Shiro.ViewModels
             }
             catch (OperationCanceledException)
             {
-                AppDispatcher.Post(() =>
+                await AppDispatcher.InvokeAsync(() =>
                 {
                     if (!ReferenceEquals(Volatile.Read(ref _regionsCts), cts)) return;
                     _setLoadingStatus(LocalizationService.Get("ServerList.LoadingRegionsCancelled"));
                 });
             }
-            finally
+            catch (Exception ex)
             {
-                AppDispatcher.Post(() =>
+                _logger.Error($"[LoadAllRegionsAsync] {ex}");
+                await AppDispatcher.InvokeAsync(() =>
                 {
                     if (!ReferenceEquals(Volatile.Read(ref _regionsCts), cts)) return;
-                    IsLoadingRegions = false;
+                    _setLoadingStatus(LocalizationService.Format("Common.ErrorFormat", ex.Message));
+                });
+            }
+            finally
+            {
+                await AppDispatcher.InvokeAsync(() =>
+                {
+                    if (ReferenceEquals(Volatile.Read(ref _regionsCts), cts))
+                        IsLoadingRegions = false;
                     ServerListOperationHelper.ReleaseFinishedCts(ref _regionsCts, cts, "ServerListViewModel.RegionsCts");
                 });
             }

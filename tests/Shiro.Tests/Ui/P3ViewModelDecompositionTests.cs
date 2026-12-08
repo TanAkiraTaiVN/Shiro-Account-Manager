@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using NSubstitute;
 using Shiro.Services;
 using Shiro.ViewModels;
@@ -349,6 +350,74 @@ namespace Shiro.Tests
                     catch (IOException ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
                 }
             }
+        }
+
+        [Fact]
+        public async Task ToolsStatusViewModel_AntiLagBoosterCommand_RunsAsynchronouslyAndMarshalsStatusUpdates()
+        {
+            var prevPidsOverride = RobloxProcessService.TestGetRunningRobloxPidsOverride;
+            var prevDispatcher = AppDispatcher.CustomDispatcher;
+            int dispatchCount = 0;
+
+            AppDispatcher.CustomDispatcher = action =>
+            {
+                System.Threading.Interlocked.Increment(ref dispatchCount);
+                action();
+            };
+
+            var mockSettings = Substitute.For<ISettingsService>();
+            var mockBridge = Substitute.For<IHostUiBridgeService>();
+            using var settingsScope = AppServices.Override<ISettingsService>(mockSettings);
+            using var bridgeScope = AppServices.Override<IHostUiBridgeService>(mockBridge);
+
+            int telemetryRefreshes = 0;
+            using var vm = new ToolsStatusViewModel(
+                Substitute.For<IAppLogger>(),
+                mockSettings,
+                applyLiveProcessTelemetry: (_, _) => telemetryRefreshes++);
+
+            try
+            {
+                RobloxProcessService.TestGetRunningRobloxPidsOverride = () => Array.Empty<int>();
+                var asyncCmd = Assert.IsAssignableFrom<IAsyncRelayCommand>(vm.AntiLagBoosterCommand);
+                await asyncCmd.ExecuteAsync(null);
+
+                Assert.True(telemetryRefreshes >= 1);
+                Assert.Equal(LocalizationService.Get("Main.MemoryOptimizedStatus"), vm.StatusMessage);
+                Assert.True(System.Threading.Volatile.Read(ref dispatchCount) >= 1);
+            }
+            finally
+            {
+                AppDispatcher.CustomDispatcher = prevDispatcher;
+                RobloxProcessService.TestGetRunningRobloxPidsOverride = prevPidsOverride;
+            }
+        }
+
+        [Fact]
+        public void GameItemViewModels_PlaceIdBeforeUrlObjectInitializer_PreservesUrlWithoutEagerLoadFailure()
+        {
+            var recent = new RecentGameItemViewModel
+            {
+                PlaceId = 189707,
+                Name = "Natural Disaster Survival",
+                ImageUrl = "https://tr.rbxcdn.com/recent.png"
+            };
+            var favorite = new FavoriteGameItemViewModel
+            {
+                PlaceId = 189707,
+                Name = "Natural Disaster Survival",
+                ThumbnailUrl = "https://tr.rbxcdn.com/fav.png"
+            };
+            var search = new GameSearchItemViewModel
+            {
+                PlaceId = 189707,
+                Name = "Natural Disaster Survival",
+                ThumbnailUrl = string.Empty
+            };
+
+            Assert.Equal("https://tr.rbxcdn.com/recent.png", recent.ImageUrl);
+            Assert.Equal("https://tr.rbxcdn.com/fav.png", favorite.ThumbnailUrl);
+            Assert.Equal(string.Empty, search.ThumbnailUrl);
         }
     }
 }

@@ -11,7 +11,7 @@ using Xunit;
 namespace Shiro.Tests.Network
 {
     [Collection("SerialGlobalState")]
-    public class RobloxServerQueryServiceBehaviorTests : IDisposable
+    public partial class RobloxServerQueryServiceBehaviorTests : IDisposable
     {
         private const string PrivateLoopbackMachineJson = "{\"joinScript\":{\"MachineAddress\":\"127.0.0.1\"}}";
         private const string PrivateRfc1918MachineJson = "{\"joinScript\":{\"MachineAddress\":\"10.0.0.1\"}}";
@@ -28,6 +28,7 @@ namespace Shiro.Tests.Network
             RobloxServerQueryService.TestPingProbe = null;
             RobloxServerQueryService.TestGeoHttpGetString = null;
             RobloxAccountSessionClient.TestHttpClientFactory = null;
+            RobloxRateLimitCoordinator.Instance.ResetBackoff();
         }
 
         public void Dispose()
@@ -36,6 +37,7 @@ namespace Shiro.Tests.Network
             RobloxServerQueryService.TestPingProbe = null;
             RobloxServerQueryService.TestGeoHttpGetString = null;
             RobloxAccountSessionClient.TestHttpClientFactory = null;
+            RobloxRateLimitCoordinator.Instance.ResetBackoff();
         }
 
         [Fact]

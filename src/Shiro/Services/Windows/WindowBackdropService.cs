@@ -72,13 +72,25 @@ namespace Shiro.Services
             if (hwnd == IntPtr.Zero)
             {
                 EventHandler? onOpened = null;
+                EventHandler? onClosed = null;
                 onOpened = (s, e) =>
                 {
                     window.Opened -= onOpened;
+                    window.Closed -= onClosed;
                     IntPtr openedHwnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
                     ApplyToHwnd(openedHwnd, backdrop);
+                    if (cloakUntilFirstFrame && openedHwnd != IntPtr.Zero && TrySetWindowCloaked(openedHwnd, cloaked: true))
+                    {
+                        ScheduleUncloakAfterFirstFrame(window, openedHwnd, alreadyOpened: true);
+                    }
+                };
+                onClosed = (s, e) =>
+                {
+                    window.Opened -= onOpened;
+                    window.Closed -= onClosed;
                 };
                 window.Opened += onOpened;
+                window.Closed += onClosed;
                 return;
             }
 
@@ -106,7 +118,7 @@ namespace Shiro.Services
             }
         }
 
-        private static void ScheduleUncloakAfterFirstFrame(Window window, IntPtr hwnd)
+        private static void ScheduleUncloakAfterFirstFrame(Window window, IntPtr hwnd, bool alreadyOpened = false)
         {
             DispatcherTimer? failsafeTimer = null;
             FirstFrameUncloakCoordinator? coordinator = null;
@@ -129,10 +141,17 @@ namespace Shiro.Services
                     TrySetWindowCloaked(hwnd, cloaked: false);
                 });
 
-            onOpened = (_, _) => coordinator.OnOpened();
             onClosed = (_, _) => coordinator.OnClosed();
-            window.Opened += onOpened;
             window.Closed += onClosed;
+            if (alreadyOpened)
+            {
+                coordinator.OnOpened();
+            }
+            else
+            {
+                onOpened = (_, _) => coordinator.OnOpened();
+                window.Opened += onOpened;
+            }
         }
 
         internal sealed class FirstFrameUncloakCoordinator

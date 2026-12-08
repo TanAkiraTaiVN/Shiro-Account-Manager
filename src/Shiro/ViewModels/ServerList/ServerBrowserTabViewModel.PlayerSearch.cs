@@ -306,8 +306,8 @@ namespace Shiro.ViewModels
             {
                 AppDispatcher.Post(() =>
                 {
-                    if (!ReferenceEquals(Volatile.Read(ref _playerSearchCts), cts)) return;
-                    IsSearchingPlayer = false;
+                    if (ReferenceEquals(Volatile.Read(ref _playerSearchCts), cts))
+                        IsSearchingPlayer = false;
                     ServerListOperationHelper.ReleaseFinishedCts(ref _playerSearchCts, cts, "ServerListViewModel.PlayerSearchCts");
                 });
             }

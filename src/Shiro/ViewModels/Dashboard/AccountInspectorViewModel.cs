@@ -206,7 +206,14 @@ namespace Shiro.ViewModels
             if (_inspectedAccount?.Model == null) return;
             if (_accountsVm != null) _accountsVm.ValidateSessionCommand.Execute(_inspectedAccount);
             else AccountCollectionCommandActions.ValidateSingleSession(_inspectedAccount, _accountRepository,
-                (acc, ok, _) => { if (ReferenceEquals(_inspectedAccount?.Model, acc)) { _inspectedAccount.Valid = ok; _inspectedAccount.NotifyValidityChanged(); } },
+                (acc, ok, _) => AppDispatcher.Post(() =>
+                {
+                    if (ReferenceEquals(_inspectedAccount?.Model, acc))
+                    {
+                        _inspectedAccount.Valid = ok;
+                        _inspectedAccount.NotifyValidityChanged();
+                    }
+                }),
                 msg => AppDispatcher.Post(() => _setStatus(msg)));
         }
 

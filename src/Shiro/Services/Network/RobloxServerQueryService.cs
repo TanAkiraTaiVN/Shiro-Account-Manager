@@ -1,10 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Diagnostics;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
@@ -13,7 +10,7 @@ using Shiro.Http;
 
 namespace Shiro.Services
 {
-    public class RobloxServerQueryService : IRobloxServerQueryService
+    public partial class RobloxServerQueryService : IRobloxServerQueryService
     {
         private static readonly AsyncLocal<Func<System.Net.Http.HttpClient>?> _testHttpClientFactory = new();
         private static readonly AsyncLocal<Func<string, Task<int?>>?> _testPingProbe = new();
@@ -50,27 +47,37 @@ namespace Shiro.Services
             region = string.Empty;
             if (string.IsNullOrWhiteSpace(geoJson)) return false;
 
-            using var geoDoc = JsonDocument.Parse(geoJson);
-            var geoJs = geoDoc.RootElement;
+            try
+            {
+                using var geoDoc = JsonDocument.Parse(geoJson);
+                var geoJs = geoDoc.RootElement;
+                if (geoJs.ValueKind != JsonValueKind.Object)
+                    return false;
 
-            if (geoJs.TryGetProperty("success", out var succProp) && succProp.ValueKind == JsonValueKind.False)
+                if (geoJs.TryGetProperty("success", out var succProp) && succProp.ValueKind == JsonValueKind.False)
+                    return false;
+                if (geoJs.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == JsonValueKind.String &&
+                    string.Equals(statusProp.GetString(), "fail", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                string city = geoJs.TryGetProperty("city", out var cVal) && cVal.ValueKind == JsonValueKind.String ? (cVal.GetString() ?? "") : "";
+                string country = geoJs.TryGetProperty("countryCode", out var ccVal) && ccVal.ValueKind == JsonValueKind.String
+                    ? (ccVal.GetString() ?? "")
+                    : (geoJs.TryGetProperty("country_code", out var cc2Val) && cc2Val.ValueKind == JsonValueKind.String
+                        ? (cc2Val.GetString() ?? "")
+                        : (geoJs.TryGetProperty("country", out var ctryVal) && ctryVal.ValueKind == JsonValueKind.String ? (ctryVal.GetString() ?? "") : ""));
+
+                region = !string.IsNullOrEmpty(city) && !string.IsNullOrEmpty(country)
+                    ? $"{city}, {country}"
+                    : (!string.IsNullOrEmpty(country) ? country : city);
+
+                return !string.IsNullOrWhiteSpace(region);
+            }
+            catch (JsonException)
+            {
+                region = string.Empty;
                 return false;
-            if (geoJs.TryGetProperty("status", out var statusProp) && statusProp.ValueKind == JsonValueKind.String &&
-                string.Equals(statusProp.GetString(), "fail", StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            string city = geoJs.TryGetProperty("city", out var cVal) && cVal.ValueKind == JsonValueKind.String ? (cVal.GetString() ?? "") : "";
-            string country = geoJs.TryGetProperty("countryCode", out var ccVal) && ccVal.ValueKind == JsonValueKind.String
-                ? (ccVal.GetString() ?? "")
-                : (geoJs.TryGetProperty("country_code", out var cc2Val) && cc2Val.ValueKind == JsonValueKind.String
-                    ? (cc2Val.GetString() ?? "")
-                    : (geoJs.TryGetProperty("country", out var ctryVal) && ctryVal.ValueKind == JsonValueKind.String ? (ctryVal.GetString() ?? "") : ""));
-
-            region = !string.IsNullOrEmpty(city) && !string.IsNullOrEmpty(country)
-                ? $"{city}, {country}"
-                : (!string.IsNullOrEmpty(country) ? country : city);
-
-            return !string.IsNullOrWhiteSpace(region);
+            }
         }
 
         internal static bool TryValidatePublicTargetIpAndGeoUrl(string ip, string url, out IPAddress? parsedIp)
@@ -144,6 +151,37 @@ namespace Shiro.Services
             return false;
         }
 
+        private static bool TryExtractPublicEndpointIp(JsonElement jScript, out IPAddress? parsedIp)
+        {
+            parsedIp = null;
+            if (jScript.ValueKind != JsonValueKind.Object)
+                return false;
+
+            if (jScript.TryGetProperty("MachineAddress", out var ma) &&
+                ma.ValueKind == JsonValueKind.String &&
+                TryValidatePublicTargetIpAndGeoUrl(ma.GetString() ?? string.Empty, "https://ipwho.is/", out parsedIp))
+            {
+                return true;
+            }
+
+            if (jScript.TryGetProperty("UDMUXEndpoints", out var udmux) &&
+                udmux.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var endpoint in udmux.EnumerateArray())
+                {
+                    if (endpoint.ValueKind == JsonValueKind.Object &&
+                        endpoint.TryGetProperty("Address", out var addr) &&
+                        addr.ValueKind == JsonValueKind.String &&
+                        TryValidatePublicTargetIpAndGeoUrl(addr.GetString() ?? string.Empty, "https://ipwho.is/", out parsedIp))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         public async Task<ServerRegionPingResult> QueryServerRegionAndPingAsync(
             Account account,
             long placeId,
@@ -161,41 +199,36 @@ namespace Shiro.Services
             try
             {
                 var client = AppServices.RobloxApi.GameJoin;
-                RestResponse? response = await RobloxCsrfRetryHelper.ExecuteWithCsrfRetryAsync(
+                RestResponse? response = await ExecuteGameJoinWithRateLimitRetryAsync(
                     account,
                     client,
-                    "https://gamejoin.roblox.com/",
-                    initialCsrfToken: null,
-                    tok =>
-                    {
-                        var req = AppServices.AccountApiService.MakeRequest(account, "v1/join-game-instance", Method.Post)
-                            .AddHeader("Content-Type", "application/json")
-                            .AddJsonBody(new JoinGameInstancePayload(serverId, placeId));
-                        if (!string.IsNullOrEmpty(tok))
-                            req.AddHeader("X-CSRF-TOKEN", tok);
-                        return req;
-                    },
+                    placeId,
+                    serverId,
                     cancellationToken).ConfigureAwait(false);
+
                 if (response != null && response.IsSuccessful && !string.IsNullOrEmpty(response.Content))
                 {
                     using var jsDoc = JsonDocument.Parse(response.Content);
                     var js = jsDoc.RootElement;
-                    string? ip = js.TryGetProperty("joinScript", out var jScript) && jScript.TryGetProperty("MachineAddress", out var ma)
-                        ? ma.GetString()
-                        : null;
-
-                    if (!string.IsNullOrEmpty(ip) &&
-                        TryValidatePublicTargetIpAndGeoUrl(ip, "https://ipwho.is/", out IPAddress? parsedIp))
+                    if (js.ValueKind != JsonValueKind.Object)
                     {
-                        string normalizedIp = parsedIp!.ToString();
+                        result.Region = Shiro.Services.LocalizationService.Get("ServerQuery.UnknownRegion");
+                        return result;
+                    }
+
+                    bool hasJoinScript = js.TryGetProperty("joinScript", out var jScript) && jScript.ValueKind == JsonValueKind.Object;
+
+                    int? dcId = null;
+                    if (hasJoinScript && jScript.TryGetProperty("DataCenterId", out var dcVal) && dcVal.TryGetInt32(out int id1) && id1 > 0)
+                        dcId = id1;
+                    else if (js.TryGetProperty("dataCenterId", out var dcVal2) && dcVal2.TryGetInt32(out int id2) && id2 > 0)
+                        dcId = id2;
+
+                    if (hasJoinScript && TryExtractPublicEndpointIp(jScript, out IPAddress? parsedIp) && parsedIp != null)
+                    {
+                        string normalizedIp = parsedIp.ToString();
                         result.Ip = normalizedIp;
                         result.Success = true;
-
-                        int? dcId = null;
-                        if (jScript.TryGetProperty("DataCenterId", out var dcVal) && dcVal.TryGetInt32(out int id1))
-                            dcId = id1;
-                        else if (js.TryGetProperty("dataCenterId", out var dcVal2) && dcVal2.TryGetInt32(out int id2))
-                            dcId = id2;
 
                         Task<int?> pingTask = MeasurePingMsAsync(normalizedIp, cancellationToken);
 
@@ -234,16 +267,52 @@ namespace Shiro.Services
                                     }
                                 }
                             }
+                            else
+                            {
+                                result.Region = Shiro.Services.LocalizationService.Get("ServerQuery.UnknownRegion");
+                            }
+                        }
+                    }
+                    else if (dcId.HasValue &&
+                             RobloxDatacenterService.Default.TryResolve(null, dcId, out var dcOnlyResolution) &&
+                             dcOnlyResolution != null)
+                    {
+                        result.Region = dcOnlyResolution.FormattedRegion;
+                        result.CountryCode = dcOnlyResolution.CountryCode;
+                        result.FlagEmoji = dcOnlyResolution.FlagEmoji;
+                        result.Success = true;
+
+                        if (!string.IsNullOrWhiteSpace(dcOnlyResolution.SamplePingIp) &&
+                            TryValidatePublicTargetIpAndGeoUrl(dcOnlyResolution.SamplePingIp, "https://ipwho.is/", out IPAddress? sampleIp) &&
+                            sampleIp != null)
+                        {
+                            result.Ip = sampleIp.ToString();
+                            result.PingMs = await MeasurePingMsAsync(result.Ip, cancellationToken).ConfigureAwait(false);
                         }
                     }
                     else
                     {
                         string unknown = Shiro.Services.LocalizationService.Get("ServerQuery.UnknownRegion");
-                        result.Region = js.TryGetProperty("status", out var stVal)
+                        string? statusText = js.TryGetProperty("status", out var stVal)
                             ? (stVal.ValueKind == JsonValueKind.String ? (stVal.GetString() ?? unknown) : $"{unknown} ({stVal})")
-                            : unknown;
+                            : null;
+                        result.Region = statusText ?? unknown;
+
+                        string? msgText = js.TryGetProperty("message", out var msgVal) && msgVal.ValueKind == JsonValueKind.String
+                            ? msgVal.GetString()
+                            : null;
+                        _logger.Debug($"[QueryServerRegionAndPingAsync] No joinScript/endpoint IP: status={statusText ?? "none"}, message={msgText ?? "none"}");
                     }
                 }
+                else
+                {
+                    result.Region = Shiro.Services.LocalizationService.Get("ServerQuery.UnknownRegion");
+                    _logger.Debug($"[QueryServerRegionAndPingAsync] GameJoin failed: status={(int?)response?.StatusCode}, err={response?.ErrorMessage}");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -251,172 +320,6 @@ namespace Shiro.Services
             }
 
             return result;
-        }
-
-        internal static async Task<int?> RacePingProbesAsync(
-            Func<CancellationToken, Task<int?>> icmpProbe,
-            Func<CancellationToken, Task<int?>> tcpProbe,
-            CancellationToken cancellationToken = default)
-        {
-            using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task<int?> icmpTask = SafeRunProbeAsync(icmpProbe, raceCts.Token);
-            Task<int?> tcpTask = SafeRunProbeAsync(tcpProbe, raceCts.Token);
-
-            Task<int?> firstCompleted = await Task.WhenAny(icmpTask, tcpTask).ConfigureAwait(false);
-            int? firstResult = await firstCompleted.ConfigureAwait(false);
-            Task<int?> secondTask = ReferenceEquals(firstCompleted, icmpTask) ? tcpTask : icmpTask;
-            if (firstResult.HasValue)
-            {
-                SafeExecuteHelper.Try(raceCts.Cancel);
-                await secondTask.ConfigureAwait(false);
-                return firstResult;
-            }
-
-            return await secondTask.ConfigureAwait(false);
-        }
-
-        private static async Task<int?> SafeRunProbeAsync(Func<CancellationToken, Task<int?>> probe, CancellationToken ct)
-        {
-            try
-            {
-                return await probe(ct).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                AppServices.Logger.Debug("[RobloxServerQueryService] SafeRunProbeAsync failed", ex);
-                return null;
-            }
-        }
-
-        private async Task<int?> MeasurePingMsAsync(string ip, CancellationToken cancellationToken = default)
-        {
-            if (string.IsNullOrWhiteSpace(ip) ||
-                !TryValidatePublicTargetIpAndGeoUrl(ip, "https://ipwho.is/", out IPAddress? parsedIp))
-            {
-                return null;
-            }
-            string normalizedIp = parsedIp!.ToString();
-            if (TestPingProbe != null) return await TestPingProbe(normalizedIp).ConfigureAwait(false);
-
-            return await RacePingProbesAsync(
-                icmpProbe: async ct =>
-                {
-                    try
-                    {
-                        using var pinger = new Ping();
-                        var reply = await pinger.SendPingAsync(normalizedIp, TimeSpan.FromMilliseconds(250), cancellationToken: ct).ConfigureAwait(false);
-                        if (reply.Status == IPStatus.Success)
-                            return (int)reply.RoundtripTime;
-                    }
-                    catch (OperationCanceledException) { /* canceled by winning probe */ }
-                    catch (Exception ex)
-                    {
-                        _logger.Debug($"[PingServer ICMP] {normalizedIp}: {ex.Message}");
-                    }
-                    return null;
-                },
-                tcpProbe: async ct =>
-                {
-                    try
-                    {
-                        var sw = Stopwatch.StartNew();
-                        using var tcp = new TcpClient();
-                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        timeoutCts.CancelAfter(400);
-                        await tcp.ConnectAsync(normalizedIp, 443, timeoutCts.Token).ConfigureAwait(false);
-                        sw.Stop();
-                        return (int)sw.ElapsedMilliseconds;
-                    }
-                    catch (OperationCanceledException) { /* canceled by winning probe or timeout */ }
-                    catch (Exception ex)
-                    {
-                        _logger.Debug($"[PingServer TCP] {normalizedIp}: {ex.Message}");
-                    }
-                    return null;
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-
-        private async Task<string> ResolveGeoIpRegionAsync(string ip, string? ipApiTemplate, CancellationToken cancellationToken)
-        {
-            if (!TryValidatePublicTargetIpAndGeoUrl(ip, "https://ipwho.is/", out IPAddress? targetIp))
-                return string.Empty;
-
-            string normalizedIp = targetIp!.ToString();
-            string subnetKey = GetIpv4SubnetPrefix(normalizedIp);
-            if (_geoIpCache.TryGetValue(normalizedIp, out string? cachedRegion) ||
-                (!string.IsNullOrEmpty(subnetKey) && _geoIpCache.TryGetValue(subnetKey, out cachedRegion) && cachedRegion != null))
-            {
-                return cachedRegion;
-            }
-
-            string ipLink = !string.IsNullOrWhiteSpace(ipApiTemplate)
-                ? ipApiTemplate
-                : (_settings.Get<string>("IPApiLink") ?? "https://ipwho.is/<ip>");
-
-            try
-            {
-                string geoJson = string.Empty;
-                string primaryUrl = ipLink.Replace("<ip>", normalizedIp);
-                if (TryValidatePublicTargetIpAndGeoUrl(normalizedIp, primaryUrl, out IPAddress? primaryParsedIp))
-                {
-                    string safePrimaryUrl = ipLink.Replace("<ip>", primaryParsedIp!.ToString());
-                    try
-                    {
-                        geoJson = TestGeoHttpGetString != null
-                            ? await TestGeoHttpGetString(safePrimaryUrl, cancellationToken).ConfigureAwait(false)
-                            : await SharedHttpClient.GetStringNoRedirectAsync(safePrimaryUrl, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.Debug($"[GeoIP primary] {normalizedIp}: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    _logger.Debug($"[GeoIP primary] Blocked invalid/non-HTTPS target: {normalizedIp}");
-                }
-
-                if (!TryParseRegionFromJson(geoJson, out string resolvedRegion) && !ipLink.Contains("ipwho.is", StringComparison.OrdinalIgnoreCase))
-                {
-                    string fbUrl = $"https://ipwho.is/{normalizedIp}";
-                    if (TryValidatePublicTargetIpAndGeoUrl(normalizedIp, fbUrl, out IPAddress? fbParsedIp))
-                    {
-                        string safeFbUrl = $"https://ipwho.is/{fbParsedIp!.ToString()}";
-                        string fallbackJson = TestGeoHttpGetString != null
-                            ? await TestGeoHttpGetString(safeFbUrl, cancellationToken).ConfigureAwait(false)
-                            : await SharedHttpClient.GetStringNoRedirectAsync(safeFbUrl, cancellationToken).ConfigureAwait(false);
-                        TryParseRegionFromJson(fallbackJson, out resolvedRegion);
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(resolvedRegion))
-                {
-                    if (_geoIpCache.Count > 2000)
-                    {
-                        foreach (string oldKey in _geoIpCache.Keys)
-                        {
-                            _geoIpCache.TryRemove(oldKey, out _);
-                            if (_geoIpCache.Count < 1000)
-                                break;
-                        }
-                    }
-                    _geoIpCache[normalizedIp] = resolvedRegion;
-                    if (!string.IsNullOrEmpty(subnetKey))
-                        _geoIpCache[subnetKey] = resolvedRegion;
-                    return resolvedRegion;
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.Debug($"[GeoIP] {normalizedIp}: {ex.Message}");
-            }
-
-            return string.Empty;
         }
 
         public async Task<RobloxServerListResult> QueryPublicServersAsync(

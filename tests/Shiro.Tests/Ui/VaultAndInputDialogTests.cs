@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Logging;
 using Avalonia.Markup.Xaml;
@@ -316,6 +317,45 @@ namespace Shiro.Tests.Ui
             dialogs.Received(1).ShowError(
                 LocalizationService.Get("Settings.ImportVaultInvalidFile"),
                 LocalizationService.Get("Status_Error"));
+        }
+
+        [AvaloniaFact]
+        public void InputDialog_EnterAndEscapeKeyDown_MarksEventsHandled()
+        {
+            EnsureBaseThemeTokens();
+            InputDialog? dlg = null;
+            try
+            {
+                dlg = InputDialog.CreateDialogInstance("Enter value", "Title", "abc", big: false, isSecret: true, requireConfirmation: true);
+                dlg.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var txtInput = dlg.FindControl<TextBox>("TxtInput")!;
+                var txtConfirm = dlg.FindControl<TextBox>("TxtConfirmInput")!;
+
+                var enterOnInput = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter };
+                txtInput.RaiseEvent(enterOnInput);
+                Assert.True(enterOnInput.Handled);
+
+                txtConfirm.Text = "mismatch";
+                var enterOnConfirm = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter };
+                txtConfirm.RaiseEvent(enterOnConfirm);
+                Assert.True(enterOnConfirm.Handled);
+
+                var escOnConfirm = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
+                txtConfirm.RaiseEvent(escOnConfirm);
+                Assert.True(escOnConfirm.Handled);
+                Dispatcher.UIThread.RunJobs();
+            }
+            finally
+            {
+                if (dlg != null)
+                {
+                    try { dlg.Close(); }
+                    catch (InvalidOperationException) { }
+                }
+                Dispatcher.UIThread.RunJobs();
+            }
         }
     }
 }

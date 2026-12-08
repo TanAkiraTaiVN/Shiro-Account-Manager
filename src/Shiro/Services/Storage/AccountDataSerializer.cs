@@ -39,7 +39,10 @@ namespace Shiro.Services
                     for (int i = 0; i < legacyList.Count; i++)
                     {
                         if (legacyList[i] != null)
+                        {
+                            legacyList[i].MigrateProtectedFieldsFromDictionary();
                             legacyList[i].IsDirty = false;
+                        }
                     }
                     return legacyList;
                 }
@@ -67,7 +70,10 @@ namespace Shiro.Services
                 for (int i = 0; i < list.Count; i++)
                 {
                     if (list[i] != null)
+                    {
+                        list[i].MigrateProtectedFieldsFromDictionary();
                         list[i].IsDirty = false;
+                    }
                 }
                 return list;
             }

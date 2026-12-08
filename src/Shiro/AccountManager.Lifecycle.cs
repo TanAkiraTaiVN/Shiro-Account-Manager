@@ -13,6 +13,7 @@ namespace Shiro
         private static readonly object _initLock = new();
         private static bool _accountsInitialLoaded = false;
         private bool _backendServicesInitialized = false;
+        private readonly WebServerLifecycleCoordinator _webServerCoordinator = new();
 
         public static void EnsureBackendInitialized()
         {
@@ -65,8 +66,7 @@ namespace Shiro
                     int Port = int.TryParse(PortStr, out int p) ? p : 7963;
                     bool AllowExternal = AppSettings.WebServer.Get<bool>("AllowExternalConnections");
 
-                    AltManagerWS = new KestrelWebServer(Port, AllowExternal, SendKestrelResponse, ValidateWebSocketAuth);
-                    _ = ObserveBackgroundTaskAsync(AltManagerWS.StartAsync(), "Kestrel WebServer startup");
+                    _ = ObserveBackgroundTaskAsync(RestartWebServerAsync(Port, AllowExternal), "Kestrel WebServer startup");
                 }
             }
             catch (Exception x) { Program.Logger?.Error($"Failed to start webserver: {x}"); }
@@ -249,8 +249,16 @@ namespace Shiro
             coordinator.Register(ShutdownPhase.StopMonitors, "RobloxWindowService.ShowAllWindows", () => RobloxWindowService.ShowAllWindows());
             coordinator.Register(ShutdownPhase.StopServersAndIntegrations, "KestrelWebServer.Dispose", () =>
             {
-                if (Interlocked.Exchange(ref AltManagerWS, null) is { } ws)
-                    Task.Run(async () => await ws.DisposeAsync().ConfigureAwait(false)).Wait(TimeSpan.FromSeconds(2));
+                bool acquired = _webServerCoordinator.Gate.Wait(TimeSpan.FromSeconds(5));
+                try
+                {
+                    if (_webServerCoordinator.DetachServer() is { } ws)
+                    {
+                        AltManagerWS = null;
+                        Task.Run(async () => await ws.DisposeAsync().ConfigureAwait(false)).Wait(TimeSpan.FromSeconds(2));
+                    }
+                }
+                finally { if (acquired) _webServerCoordinator.Gate.Release(); }
             });
             coordinator.Register(ShutdownPhase.StopServersAndIntegrations, "WebhookNotificationService.Shutdown", () => WebhookNotificationService.Shutdown(1000));
             coordinator.Register(ShutdownPhase.StopServersAndIntegrations, "PresenceService.Dispose", () => presenceService?.Dispose());
@@ -279,7 +287,16 @@ namespace Shiro
             coordinator.Register(ShutdownPhase.ClearSecretsAndPools, "RobloxHbaService.ClearKeyCache", RobloxHbaService.ClearKeyCache);
             coordinator.Register(ShutdownPhase.ClearSecretsAndPools, "ProxyBindingService.ClearClients", ProxyBindingService.ClearClients);
             coordinator.Register(ShutdownPhase.ClearSecretsAndPools, "SharedHttpClient.DisposeAll", SharedHttpClient.DisposeAll);
-            coordinator.Register(ShutdownPhase.ClearSecretsAndPools, "LifetimeSync.Dispose", () => { SafeExecuteHelper.Try(() => lifetimeCancellation?.Dispose()); SafeExecuteHelper.Try(() => cookieRefreshGate?.Dispose()); });
+            coordinator.Register(ShutdownPhase.ClearSecretsAndPools, "LifetimeSync.Dispose", () =>
+            {
+                SafeExecuteHelper.Try(() => lifetimeCancellation?.Dispose());
+                SafeExecuteHelper.Try(() =>
+                {
+                    if (cookieRefreshGate == null) return;
+                    if (cookieRefreshGate.Wait(TimeSpan.FromMilliseconds(250))) cookieRefreshGate.Release();
+                    cookieRefreshGate.Dispose();
+                });
+            });
             return coordinator;
         }
 
@@ -305,37 +322,11 @@ namespace Shiro
             }
         }
 
-        public async Task RestartWebServerAsync(int port, bool allowExternal)
-        {
-            await StopWebServerAsync().ConfigureAwait(false);
-            try
-            {
-                AltManagerWS = new KestrelWebServer(port, allowExternal, SendKestrelResponse, ValidateWebSocketAuth);
-                await AltManagerWS.StartAsync().ConfigureAwait(false);
-                Program.Logger?.Info($"[AccountManager] Kestrel WebServer started dynamically on port {port}.");
-            }
-            catch (Exception ex)
-            {
-                Program.Logger?.Error($"[AccountManager] Dynamic WebServer startup failed: {ex.Message}");
-                AltManagerWS = null;
-            }
-        }
+        public Task RestartWebServerAsync(int port, bool allowExternal) =>
+            _webServerCoordinator.RestartAsync(port, allowExternal, SendKestrelResponse, ValidateWebSocketAuth, () => shutdownRequested, ws => AltManagerWS = ws);
 
-        public async Task StopWebServerAsync()
-        {
-            KestrelWebServer? ws = Interlocked.Exchange(ref AltManagerWS, null);
-            if (ws != null)
-            {
-                try
-                {
-                    await ws.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    Program.Logger?.Debug($"[AccountManager] StopWebServerAsync error: {ex.Message}");
-                }
-            }
-        }
+        public Task StopWebServerAsync() =>
+            _webServerCoordinator.StopAsync(ws => AltManagerWS = ws);
 
         public void Close() => ShutdownBackend();
 

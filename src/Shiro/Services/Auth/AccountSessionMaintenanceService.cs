@@ -98,12 +98,23 @@ namespace Shiro.Services
                 }
                 finally
                 {
-                    cookieRefreshGate.Release();
+                    try
+                    {
+                        cookieRefreshGate.Release();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Shutdown disposed cookieRefreshGate while refresh was unwinding.
+                    }
                 }
             }
             catch (OperationCanceledException)
             {
                 /* canceled */
+            }
+            catch (ObjectDisposedException)
+            {
+                /* disposed during shutdown */
             }
             catch (Exception exception)
             {

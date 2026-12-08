@@ -284,16 +284,20 @@ namespace Shiro.Services
             foreach (int pid in pids)
             {
                 IntPtr hProcess = Win32NativeHelper.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA | PROCESS_SET_INFORMATION, false, pid);
-                if (hProcess == IntPtr.Zero) continue;
+                if (hProcess == IntPtr.Zero)
+                {
+                    AppServices.Logger?.Debug($"[MemoryOptimizer.TrimClient] OpenProcess failed for PID {pid} (err={Marshal.GetLastWin32Error()}).");
+                    continue;
+                }
 
                 try
                 {
                     bool isForeground = fgPid > 0 && pid == (int)fgPid;
-                    bool treatAsForeground = isForeground || isSoloRestore;
+                    bool treatAsForegroundForCpu = isForeground || isSoloRestore;
 
                     if (effectiveLowerPriority || isSoloRestore)
                     {
-                        uint targetRawPrio = ResolveTrimTargetPriorityClass(treatAsForeground);
+                        uint targetRawPrio = ResolveTrimTargetPriorityClass(treatAsForegroundForCpu);
                         uint currentRawPrio = Win32NativeHelper.GetPriorityClass(hProcess);
                         if (currentRawPrio != 0 && currentRawPrio != targetRawPrio)
                         {
@@ -306,14 +310,20 @@ namespace Shiro.Services
 
                     // Avoid forcing the working set to disk with EmptyWorkingSet unless specifically opted into,
                     // preventing page-fault micro-stutters and unnecessary paging overhead.
-                    if (allowEmptyWorkingSet && (!treatAsForeground || before > ForegroundMaxMemoryThresholdBytes))
+                    if (ShouldEmptyWorkingSet(before, isForeground, allowEmptyWorkingSet, forceWorkingSetTrim, _maxMemoryThresholdBytes))
                     {
+                        if (effectiveLowerPriority && !treatAsForegroundForCpu)
+                            SetProcessMemoryPriorityNative(hProcess, isForeground: false);
+
                         if (Win32NativeHelper.EmptyWorkingSet(hProcess))
                             count++;
+                        else
+                            AppServices.Logger?.Debug($"[MemoryOptimizer.TrimClient] EmptyWorkingSet failed for PID {pid} (err={Marshal.GetLastWin32Error()}).");
                     }
-                    else if (!treatAsForeground)
+                    else if (!allowEmptyWorkingSet && !treatAsForegroundForCpu)
                     {
-                        SetProcessMemoryPriorityNative(hProcess, isForeground: false);
+                        if (effectiveLowerPriority)
+                            SetProcessMemoryPriorityNative(hProcess, isForeground: false);
                         if (SoftRelaxWorkingSetNative(hProcess)) count++;
                     }
 
@@ -359,6 +369,11 @@ namespace Shiro.Services
             {
                 double savedMb = saved / (1024.0 * 1024.0);
                 AppServices.Logger?.Info($"[MemoryOptimizer] Anti-Lag optimization: Freed ~{savedMb:F1} MB across {count} client(s), set BelowNormal priority on {prioCount} client(s).");
+            }
+
+            if (count > 0 || prioCount > 0)
+            {
+                SafeExecuteHelper.Try(() => AppServices.HostUiBridge?.NotifyLiveProcessStatusChanged(), "MemoryOptimizer.NotifyLiveProcessStatusChanged");
             }
 
             return (saved, count, prioCount);

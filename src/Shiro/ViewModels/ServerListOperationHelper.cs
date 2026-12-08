@@ -19,17 +19,14 @@ namespace Shiro.ViewModels
             var nextCts = createNew ? new CancellationTokenSource() : null;
             var prevCts = Interlocked.Exchange(ref slot, nextCts);
             if (prevCts != null)
-            {
                 SafeExecuteHelper.Try(() => prevCts.Cancel(), $"{context}.Cancel");
-                SafeExecuteHelper.Try(() => prevCts.Dispose(), $"{context}.Dispose");
-            }
             return nextCts;
         }
 
         public static void ReleaseFinishedCts(ref CancellationTokenSource? slot, CancellationTokenSource cts, string context)
         {
-            if (ReferenceEquals(Interlocked.CompareExchange(ref slot, null, cts), cts))
-                SafeExecuteHelper.Try(() => cts.Dispose(), $"{context}.Dispose");
+            Interlocked.CompareExchange(ref slot, null, cts);
+            SafeExecuteHelper.Try(() => cts.Dispose(), $"{context}.Dispose");
         }
 
         public static string ResolveTargetServerId(ServerItemViewModel server) =>

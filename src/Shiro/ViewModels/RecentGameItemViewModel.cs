@@ -22,7 +22,10 @@ namespace Shiro.ViewModels
                 if (SetProperty(ref _placeId, value))
                 {
                     OnPropertyChanged(nameof(Subtitle));
-                    _ = LoadThumbnailAsync();
+                    if (_thumbnailBitmap != null)
+                        ThumbnailBitmap = null;
+                    if (!string.IsNullOrEmpty(_imageUrl) && value > 0)
+                        _ = LoadThumbnailAsync();
                 }
             }
         }
@@ -38,7 +41,7 @@ namespace Shiro.ViewModels
             get => _imageUrl;
             set
             {
-                if (SetProperty(ref _imageUrl, value ?? string.Empty))
+                if (SetProperty(ref _imageUrl, value ?? string.Empty) && !string.IsNullOrEmpty(_imageUrl) && PlaceId > 0)
                 {
                     _ = LoadThumbnailAsync();
                 }

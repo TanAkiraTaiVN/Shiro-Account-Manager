@@ -6,8 +6,34 @@ using Xunit;
 
 namespace Shiro.Tests
 {
-    public class RobloxBackgroundThrottlerTests
+    [Collection("SerialGlobalState")]
+    public sealed class RobloxBackgroundThrottlerTests : IDisposable
     {
+        private readonly ProcessPriorityClass _origPriorityClass;
+
+        public RobloxBackgroundThrottlerTests()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var self = Process.GetCurrentProcess();
+                _origPriorityClass = self.PriorityClass;
+            }
+            else
+            {
+                _origPriorityClass = ProcessPriorityClass.Normal;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var self = Process.GetCurrentProcess();
+                SafeExecuteHelper.Try(() => self.PriorityClass = _origPriorityClass);
+                MemoryOptimizer.DisableEcoQoS(self.Handle);
+                MemoryOptimizer.SetProcessMemoryPriorityNative(self.Handle, isForeground: true);
+            }
+        }
         [Fact]
         public void Throttler_WhenProcessLosesFocus_MarksAsBackgroundAndAppliesThrottle()
         {

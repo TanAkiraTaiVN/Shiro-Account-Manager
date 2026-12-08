@@ -81,16 +81,17 @@ namespace Shiro.Services
 
                 string ticket = ticketResult.Ticket;
                 long launchTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                string safeTracker = RobloxDirectLauncher.SanitizeBrowserTrackerId(account.BrowserTrackerID);
                 string nativeHomeUri =
-                    $"roblox-player:1+launchmode:app+gameinfo:{ticket}+launchtime:{launchTime}+browsertrackerid:{account.BrowserTrackerID}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
+                    $"roblox-player:1+launchmode:app+gameinfo:{ticket}+launchtime:{launchTime}+browsertrackerid:{safeTracker}+robloxLocale:en_us+gameLocale:en_us+channel:+LaunchExp:InApp";
 
                 Exception? launchException = null;
                 try
                 {
                     DateTime launchStartedUtc = DateTime.UtcNow;
                     int homePid = TestStartNativeHomeOverride != null
-                        ? await TestStartNativeHomeOverride(nativeHomeUri, ticket, account.Username, account.BrowserTrackerID, account.SecurityToken, cancellationToken).ConfigureAwait(false)
-                        : await StartNativeHomeAsync(nativeHomeUri, ticket, account.Username, account.BrowserTrackerID, account.SecurityToken, cancellationToken).ConfigureAwait(false);
+                        ? await TestStartNativeHomeOverride(nativeHomeUri, ticket, account.Username, safeTracker, account.SecurityToken, cancellationToken).ConfigureAwait(false)
+                        : await StartNativeHomeAsync(nativeHomeUri, ticket, account.Username, safeTracker, account.SecurityToken, cancellationToken).ConfigureAwait(false);
                     CompleteNativeLaunchObservation(account, homePid, launchStartedUtc);
                     LaunchQueuePacingHelper.SignalNextOrDefer();
                 }

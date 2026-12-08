@@ -1,9 +1,12 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading.Tasks;
 using Shiro.Services;
+using Shiro.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Shiro.Tests
@@ -250,6 +253,19 @@ namespace Shiro.Tests
             string publishPs1 = File.ReadAllText(Path.Combine(dir!.FullName, "scripts", "Publish.ps1"));
             Assert.DoesNotContain("'archive'", publishPs1);
         }
+
+        [Fact]
+        public void BuildLaunchArguments_DoublesTrailingBackslashes_PreventingClosingQuoteEscape()
+        {
+            string gameArgs = RobloxDirectLauncher.BuildGameLaunchArguments("tok\\", "https://roblox.com/join\\");
+            Assert.Equal("--app -t \"tok\\\\\" -j \"https://roblox.com/join\\\\\"", gameArgs);
+
+            string homeArgsTrailingQuote = RobloxDirectLauncher.BuildHomeLaunchArguments("tok\\\"", "12345");
+            Assert.Equal("--app -t \"tok\\\\\" -b 12345", homeArgsTrailingQuote);
+
+            string homeArgsWithCrLf = RobloxDirectLauncher.BuildHomeLaunchArguments("tok\\\r\n");
+            Assert.Equal("--app -t \"tok\\\\\"", homeArgsWithCrLf);
+        }
     }
 
     [Collection("SerialGlobalState")]
@@ -297,6 +313,101 @@ namespace Shiro.Tests
             {
                 AccountLaunchService.TestGetAuthTicketOverride = prevTicketOverride;
                 AccountLaunchService.TestStartNativeGameOverride = prevNativeOverride;
+                AutoReconnectService.Instance.Clear();
+            }
+        }
+
+        [Fact]
+        public async Task JoinServerResultAsync_And_LaunchAppHomeResultAsync_SanitizeBrowserTrackerIdAndEscapeLinkCode()
+        {
+            var prevTicketOverride = AccountLaunchService.TestGetAuthTicketOverride;
+            var prevNativeOverride = AccountLaunchService.TestStartNativeGameOverride;
+            var prevHomeOverride = AccountLaunchService.TestStartNativeHomeOverride;
+            var prevPrivacyOverride = AccountLaunchService.TestPrivacyConfirmOverride;
+            var prevHttpFactory = RobloxAccountSessionClient.TestHttpClientFactory;
+
+            try
+            {
+                string? capturedJoinUrl = null;
+                string? capturedNativeLaunchUri = null;
+                string? capturedNativeHomeUri = null;
+                string? capturedVipLookupUrl = null;
+
+                AccountLaunchService.TestGetAuthTicketOverride = (_, _) => Task.FromResult((true, "ticket-safe"));
+                AccountLaunchService.TestStartNativeGameOverride = (nativeUri, _, joinUrl, _, _, _, _) =>
+                {
+                    capturedNativeLaunchUri = nativeUri;
+                    capturedJoinUrl = joinUrl;
+                    return Task.FromResult(42425);
+                };
+                AccountLaunchService.TestStartNativeHomeOverride = (nativeHomeUri, _, _, _, _, _) =>
+                {
+                    capturedNativeHomeUri = nativeHomeUri;
+                    return Task.FromResult(42426);
+                };
+                AccountLaunchService.TestPrivacyConfirmOverride = () => true;
+                RobloxAccountSessionClient.TestHttpClientFactory = _ => new HttpClient(new FakeHttpHandler(req =>
+                {
+                    string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+                    if (url.Contains("privateServerLinkCode", StringComparison.Ordinal))
+                    {
+                        capturedVipLookupUrl = url;
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent("Roblox.GameLauncher.joinPrivateGame(189707, 'access-ok', 'link-ok')")
+                        };
+                    }
+                    if (url.Contains("user-settings", StringComparison.Ordinal))
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent("{\"whoCanInviteMeToPrivateServers\":\"AllUsers\"}")
+                        };
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+                }));
+
+                var acc = new Account
+                {
+                    Username = "TrackerAndLinkUser",
+                    UserID = 778900,
+                    SecurityToken = "_|WARNING:-DO-NOT-SHARE-THIS.--" + new string('T', 120),
+                    CSRFToken = "csrf-ok",
+                    BrowserTrackerID = "12345&admin=true"
+                };
+
+                var gameRes = await AccountLaunchService.Instance.JoinServerResultAsync(acc, 189707, "job_1");
+                Assert.Equal(LaunchOutcome.Success, gameRes.Outcome);
+                Assert.NotNull(capturedJoinUrl);
+                Assert.NotNull(capturedNativeLaunchUri);
+                Assert.Contains("browserTrackerId=&", capturedJoinUrl!, StringComparison.Ordinal);
+                Assert.Contains("+browsertrackerid:+", capturedNativeLaunchUri!, StringComparison.Ordinal);
+                Assert.DoesNotContain("admin=true", capturedJoinUrl!, StringComparison.Ordinal);
+                Assert.DoesNotContain("admin=true", capturedNativeLaunchUri!, StringComparison.Ordinal);
+
+                var homeRes = await AccountLaunchService.Instance.LaunchAppHomeResultAsync(acc);
+                Assert.Equal(LaunchOutcome.Success, homeRes.Outcome);
+                Assert.NotNull(capturedNativeHomeUri);
+                Assert.Contains("+browsertrackerid:+", capturedNativeHomeUri!, StringComparison.Ordinal);
+                Assert.DoesNotContain("admin=true", capturedNativeHomeUri!, StringComparison.Ordinal);
+
+                const string rawLinkCode = "abc+1/2?x=y";
+                var vipRes = await AccountLaunchService.Instance.JoinServerResultAsync(
+                    acc,
+                    189707,
+                    $"https://www.roblox.com/games/189707?privateServerLinkCode={rawLinkCode}",
+                    joinVip: true);
+                Assert.Equal(LaunchOutcome.Success, vipRes.Outcome);
+                Assert.NotNull(capturedVipLookupUrl);
+                Assert.Contains($"privateServerLinkCode={Uri.EscapeDataString(rawLinkCode)}", capturedVipLookupUrl!, StringComparison.Ordinal);
+            }
+            finally
+            {
+                AccountLaunchService.TestGetAuthTicketOverride = prevTicketOverride;
+                AccountLaunchService.TestStartNativeGameOverride = prevNativeOverride;
+                AccountLaunchService.TestStartNativeHomeOverride = prevHomeOverride;
+                AccountLaunchService.TestPrivacyConfirmOverride = prevPrivacyOverride;
+                RobloxAccountSessionClient.TestHttpClientFactory = prevHttpFactory;
                 AutoReconnectService.Instance.Clear();
             }
         }

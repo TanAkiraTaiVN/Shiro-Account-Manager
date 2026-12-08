@@ -370,20 +370,28 @@ namespace Shiro.Services
                             }
                         }
 
+                        bool allowInconclusiveFallback = ShouldAllowInconclusiveLogFallback(expectedTrackerId, LogFileRetries);
                         if (inconclusiveStream != null && inconclusiveFile != null)
                         {
-                            lock (_logSync)
+                            if (!allowInconclusiveFallback)
                             {
-                                if (Volatile.Read(ref _cleanedUp) != 0 || StreamDisposed)
-                                {
-                                    inconclusiveStream.Dispose();
-                                    return;
-                                }
-                                LogFile = inconclusiveFile;
-                                LogStream = inconclusiveStream;
+                                inconclusiveStream.Dispose();
                             }
-                            AppServices.Logger?.Info($"Found LogFile Path via direct logs folder: {inconclusiveFile.FullName}");
-                            return;
+                            else
+                            {
+                                lock (_logSync)
+                                {
+                                    if (Volatile.Read(ref _cleanedUp) != 0 || StreamDisposed)
+                                    {
+                                        inconclusiveStream.Dispose();
+                                        return;
+                                    }
+                                    LogFile = inconclusiveFile;
+                                    LogStream = inconclusiveStream;
+                                }
+                                AppServices.Logger?.Info($"Found LogFile Path via direct logs folder: {inconclusiveFile.FullName}");
+                                return;
+                            }
                         }
                     }
                     catch (Exception ex) { AppServices.Logger?.Debug($"Direct logs scan error: {ex.Message}"); }
@@ -392,6 +400,9 @@ namespace Shiro.Services
                 await Task.Delay(LogFileRetries <= 4 ? 400 : 1500, cancellationToken).ConfigureAwait(false);
             }
         }
+
+        internal static bool ShouldAllowInconclusiveLogFallback(string? expectedTrackerId, int retries) =>
+            string.IsNullOrEmpty(expectedTrackerId) || retries >= 3;
 
         private async Task SchedulePostLaunchRamTrimAsync()
         {

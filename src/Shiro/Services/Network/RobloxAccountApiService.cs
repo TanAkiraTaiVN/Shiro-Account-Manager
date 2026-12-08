@@ -57,6 +57,12 @@ namespace Shiro.Services
             ArgumentNullException.ThrowIfNull(account);
             ArgumentNullException.ThrowIfNull(request);
 
+            if (!string.IsNullOrWhiteSpace(client?.UserAgent) &&
+                (!request.Headers.TryGetValue("User-Agent", out string? existingUa) || string.IsNullOrWhiteSpace(existingUa)))
+            {
+                request.Headers["User-Agent"] = client.UserAgent;
+            }
+
             ApplySessionFingerprintAndHbaToRestRequest(account, request, client?.BaseUrl ?? fallbackBaseUrl);
             HttpClient accountHttpClient = RobloxAccountSessionClient.TestHttpClientFactory?.Invoke(account) ?? ProxyBindingService.GetClient(account);
             RestResponse? response;

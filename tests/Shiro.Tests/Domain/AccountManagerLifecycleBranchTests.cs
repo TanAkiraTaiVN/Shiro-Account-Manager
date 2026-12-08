@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute;
 using Shiro.Services;
@@ -250,6 +252,55 @@ namespace Shiro.Tests
                 snap.Restore();
                 AccountManager.SuppressExitOnShutdown = prevSuppress;
             }
+        }
+
+        [Fact]
+        public async Task RestartWebServerAsync_AfterAndConcurrentWithShutdownBackend_LeavesNoOrphanedServer()
+        {
+            var snap = StaticSettingsSnapshot.Capture();
+            bool prevSuppress = AccountManager.SuppressExitOnShutdown;
+            AccountManager.SuppressExitOnShutdown = true;
+
+            AccountManager? tempMgr = null;
+            try
+            {
+                tempMgr = new AccountManager();
+
+                int freePort;
+                using (var probe = new TcpListener(IPAddress.Loopback, 0))
+                {
+                    probe.Start();
+                    freePort = ((IPEndPoint)probe.LocalEndpoint).Port;
+                }
+
+                var restartTask = Task.Run(() => tempMgr.RestartWebServerAsync(freePort, allowExternal: false));
+                var shutdownTask = Task.Run(() => tempMgr.ShutdownBackend());
+                await Task.WhenAll(restartTask, shutdownTask);
+
+                await tempMgr.RestartWebServerAsync(freePort, allowExternal: false);
+                Assert.True(tempMgr.IsDisposed);
+
+                FieldInfo? wsField = typeof(AccountManager).GetField("AltManagerWS", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(wsField);
+                Assert.Null(wsField!.GetValue(tempMgr));
+            }
+            finally
+            {
+                tempMgr?.Dispose();
+                snap.Restore();
+                AccountManager.SuppressExitOnShutdown = prevSuppress;
+            }
+        }
+
+        [Fact]
+        public async Task RefreshStaleCookiesAsync_WithDisposedGate_DoesNotThrowObjectDisposedException()
+        {
+            using var gate = new SemaphoreSlim(1, 1);
+            gate.Dispose();
+
+            Exception? ex = await Record.ExceptionAsync(() =>
+                AccountSessionMaintenanceService.Default.RefreshStaleCookiesAsync(gate, CancellationToken.None));
+            Assert.Null(ex);
         }
     }
 }

@@ -8,7 +8,7 @@ namespace Shiro
 {
     public partial class Account
     {
-        internal const string DefaultBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        internal const string DefaultBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
         private object? _cookieLock;
         private object CookieSyncRoot => _cookieLock ?? Interlocked.CompareExchange(ref _cookieLock, new object(), null) ?? _cookieLock!;

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Shiro.Services
 {
@@ -195,15 +196,26 @@ namespace Shiro.Services
 
         public readonly record struct DesktopRect(int Left, int Top, int Width, int Height);
 
+        private static nint _cachedMainWindowHwnd;
+
         public static unsafe DesktopRect GetTargetWorkArea()
         {
             try
             {
                 if (OperatingSystem.IsWindows())
                 {
-                    IntPtr hwnd = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
-                        ? desktop.MainWindow?.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero
-                        : IntPtr.Zero;
+                    IntPtr hwnd = IntPtr.Zero;
+                    if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop &&
+                        Avalonia.Threading.Dispatcher.UIThread?.CheckAccess() == true)
+                    {
+                        hwnd = desktop.MainWindow?.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+                        if (hwnd != IntPtr.Zero)
+                            Volatile.Write(ref _cachedMainWindowHwnd, hwnd);
+                    }
+                    else
+                    {
+                        hwnd = Volatile.Read(ref _cachedMainWindowHwnd);
+                    }
                     if (hwnd != IntPtr.Zero)
                     {
                         IntPtr hMonitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);

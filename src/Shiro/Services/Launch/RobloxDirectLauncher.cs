@@ -67,13 +67,22 @@ namespace Shiro.Services
             if (string.IsNullOrEmpty(value))
                 return string.Empty;
 
-            return value
+            string cleaned = value
                 .Replace("\"", string.Empty, StringComparison.Ordinal)
                 .Replace("\r", string.Empty, StringComparison.Ordinal)
-                .Replace("\n", string.Empty, StringComparison.Ordinal);
+                .Replace("\n", string.Empty, StringComparison.Ordinal)
+                .Replace("\0", string.Empty, StringComparison.Ordinal);
+
+            int trailingBackslashes = 0;
+            for (int i = cleaned.Length - 1; i >= 0 && cleaned[i] == '\\'; i--)
+                trailingBackslashes++;
+
+            return trailingBackslashes > 0
+                ? string.Concat(cleaned, new string('\\', trailingBackslashes))
+                : cleaned;
         }
 
-        private static string SanitizeBrowserTrackerId(string? browserTrackerId)
+        internal static string SanitizeBrowserTrackerId(string? browserTrackerId)
         {
             if (string.IsNullOrWhiteSpace(browserTrackerId))
                 return string.Empty;

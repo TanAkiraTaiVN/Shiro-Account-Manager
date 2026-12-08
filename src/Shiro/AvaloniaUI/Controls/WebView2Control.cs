@@ -34,6 +34,8 @@ namespace Shiro.AvaloniaUI.Controls
         private bool _isInitialized;
         private int _lastWidth = -1;
         private int _lastHeight = -1;
+        private readonly SemaphoreSlim _controllerGate = new(1, 1);
+        private long _controllerGeneration;
 
         public CoreWebView2? CoreWebView2 => _controller?.CoreWebView2;
         public CoreWebView2Controller? Controller => _controller;
@@ -81,6 +83,7 @@ namespace Shiro.AvaloniaUI.Controls
         {
             if (OperatingSystem.IsWindows())
             {
+                Interlocked.Increment(ref _controllerGeneration);
                 string? oldProfile = _currentProfileName;
                 string? oldDataFolder = _currentDataFolder;
                 _currentProfileName = null;
@@ -369,29 +372,56 @@ namespace Shiro.AvaloniaUI.Controls
         {
             if (!OperatingSystem.IsWindows() || _childHwnd == IntPtr.Zero) return CoreWebView2;
 
-            var oldController = _controller;
-            string? oldProfile = _currentProfileName, oldDataFolder = _currentDataFolder;
-            _controller = null; _currentProfileName = null; _currentDataFolder = null;
-            Volatile.Write(ref _proxyAuthAttemptCount, 0);
+            long generation = Interlocked.Increment(ref _controllerGeneration);
+            await _controllerGate.WaitAsync();
+            try
+            {
+                if (!OperatingSystem.IsWindows() || _childHwnd == IntPtr.Zero) return null;
+                if (Volatile.Read(ref _controllerGeneration) != generation) return CoreWebView2;
 
-            CloseController(oldController);
-            ScheduleOwnedProfileCleanup(oldProfile, oldDataFolder);
+                var oldController = _controller;
+                string? oldProfile = _currentProfileName, oldDataFolder = _currentDataFolder;
+                _controller = null; _currentProfileName = null; _currentDataFolder = null;
+                Volatile.Write(ref _proxyAuthAttemptCount, 0);
 
-            var (controller, newProfileName, newDataFolder) = await CreateIsolatedControllerCoreAsync();
-            if (_childHwnd == IntPtr.Zero) { CloseController(controller); ScheduleOwnedProfileCleanup(newProfileName, newDataFolder); return null; }
+                CloseController(oldController);
+                ScheduleOwnedProfileCleanup(oldProfile, oldDataFolder);
 
-            ActivateController(controller, newProfileName, newDataFolder, resetBounds: true);
-            return _controller!.CoreWebView2;
+                var (controller, newProfileName, newDataFolder) = await CreateIsolatedControllerCoreAsync();
+                if (_childHwnd == IntPtr.Zero || Volatile.Read(ref _controllerGeneration) != generation)
+                {
+                    CloseController(controller);
+                    ScheduleOwnedProfileCleanup(newProfileName, newDataFolder);
+                    return _childHwnd == IntPtr.Zero ? null : CoreWebView2;
+                }
+
+                ActivateController(controller, newProfileName, newDataFolder, resetBounds: true);
+                return controller.CoreWebView2;
+            }
+            finally
+            {
+                _controllerGate.Release();
+            }
         }
 
         private async Task InitializeWebView2Async()
         {
             if (_isInitialized || _childHwnd == IntPtr.Zero) return;
 
+            long generation = Volatile.Read(ref _controllerGeneration);
+            await _controllerGate.WaitAsync();
             try
             {
+                if (_isInitialized || _childHwnd == IntPtr.Zero || Volatile.Read(ref _controllerGeneration) != generation)
+                    return;
+
                 var (controller, profileName, dataFolder) = await CreateIsolatedControllerCoreAsync();
-                if (_childHwnd == IntPtr.Zero) { CloseController(controller); ScheduleOwnedProfileCleanup(profileName, dataFolder); return; }
+                if (_childHwnd == IntPtr.Zero || Volatile.Read(ref _controllerGeneration) != generation)
+                {
+                    CloseController(controller);
+                    ScheduleOwnedProfileCleanup(profileName, dataFolder);
+                    return;
+                }
 
                 ActivateController(controller, profileName, dataFolder, resetBounds: false);
                 CoreWebView2InitializationCompleted?.Invoke(this, new WebView2InitializedEventArgs(null));
@@ -400,6 +430,10 @@ namespace Shiro.AvaloniaUI.Controls
             {
                 AppServices.Logger?.Error($"[WebView2Control] Failed to initialize: {ex}");
                 CoreWebView2InitializationCompleted?.Invoke(this, new WebView2InitializedEventArgs(ex));
+            }
+            finally
+            {
+                _controllerGate.Release();
             }
         }
 

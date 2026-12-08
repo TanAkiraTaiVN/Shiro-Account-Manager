@@ -412,5 +412,79 @@ namespace Shiro.Tests
                 AppServices.SelectionState.LastValidAccount = prevLastValid;
             }
         }
+
+        [Fact]
+        public async Task RefreshServersAsync_WhenBackgroundPostsAreDeferred_StillTriggersRegionAutoLoadBeforeReleasingCts()
+        {
+            var prevSelected = AppServices.SelectionState.SelectedAccount;
+            var prevLastValid = AppServices.SelectionState.LastValidAccount;
+            var prevDispatcher = AppDispatcher.CustomDispatcher;
+            var deferredActions = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+            int uiThreadId = Environment.CurrentManagedThreadId;
+
+            try
+            {
+                AppDispatcher.CustomDispatcher = action =>
+                {
+                    if (Environment.CurrentManagedThreadId == uiThreadId)
+                        action();
+                    else
+                        deferredActions.Enqueue(action);
+                };
+
+                var acc = new Account { Username = "DeferredRegionUser", SecurityToken = "tok", Valid = true };
+                AppServices.SelectionState.SelectedAccount = acc;
+
+                var gamesHandler = new TestHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"data\":[{\"id\":\"srv-deferred-1\",\"maxPlayers\":12,\"playing\":4}],\"nextPageCursor\":null}")
+                });
+                using var gamesClient = new RestClient(new HttpClient(gamesHandler), "https://games.roblox.com/");
+                var apiMock = Substitute.For<IRobloxApiClient>();
+                apiMock.Games.Returns(gamesClient);
+                using var _apiScope = AppServices.Override<IRobloxApiClient>(apiMock);
+
+                var regionLoadedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var queryMock = Substitute.For<IRobloxServerQueryService>();
+                queryMock.QueryServerRegionAndPingAsync(Arg.Any<Account>(), 1818L, "srv-deferred-1", Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                    .Returns(Task.FromResult(new ServerRegionPingResult
+                    {
+                        Success = true,
+                        Ip = "128.116.46.33",
+                        PingMs = 31,
+                        CountryCode = "SG",
+                        FlagEmoji = "🇸🇬",
+                        Region = "Singapore, SG"
+                    }));
+                using var _queryScope = AppServices.Override<IRobloxServerQueryService>(queryMock);
+
+                using var vm = new ServerListViewModel { PlaceIdInput = "1818" };
+                await vm.RefreshServersAsync();
+
+                for (int i = 0; i < 200; i++)
+                {
+                    while (deferredActions.TryDequeue(out var queued))
+                        queued();
+
+                    if (vm.BrowserTab.Servers.Count > 0 && vm.BrowserTab.Servers[0].Region == "Singapore, SG")
+                    {
+                        regionLoadedTcs.TrySetResult(true);
+                        break;
+                    }
+                    await Task.Delay(25);
+                }
+
+                Assert.True(regionLoadedTcs.Task.IsCompletedSuccessfully);
+                Assert.Single(vm.BrowserTab.Servers);
+                Assert.Equal("Singapore, SG", vm.BrowserTab.Servers[0].Region);
+                Assert.Equal(31, vm.BrowserTab.Servers[0].Ping);
+            }
+            finally
+            {
+                AppDispatcher.CustomDispatcher = prevDispatcher;
+                AppServices.SelectionState.SelectedAccount = prevSelected;
+                AppServices.SelectionState.LastValidAccount = prevLastValid;
+            }
+        }
     }
 }

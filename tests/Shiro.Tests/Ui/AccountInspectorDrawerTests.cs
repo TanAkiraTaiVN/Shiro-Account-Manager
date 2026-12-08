@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -486,6 +487,60 @@ namespace Shiro.Tests.Ui
                     else store[k] = v;
                 });
             return settings;
+        }
+
+        [Fact]
+        public async Task AccountInspector_FallbackValidateSession_MarshalsValidityUpdatesOntoDispatcher()
+        {
+            var deferredActions = new ConcurrentQueue<Action>();
+            AppDispatcher.CustomDispatcher = action => deferredActions.Enqueue(action);
+
+            var account = new Account
+            {
+                UserID = 88109,
+                Username = "FallbackInspectUser",
+                Valid = true,
+                SecurityToken = string.Empty
+            };
+            var avm = new AccountViewModel(account);
+
+            var saveDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var repo = Substitute.For<IAccountRepository>();
+            repo.When(r => r.Save(true)).Do(_ => saveDone.TrySetResult(true));
+
+            string latestStatus = string.Empty;
+            using var inspector = new AccountInspectorViewModel(
+                accountRepository: repo,
+                accountsVm: null,
+                launchBar: null,
+                setStatus: msg => latestStatus = msg);
+
+            inspector.Open(avm);
+
+            int validNotificationCount = 0;
+            avm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(AccountViewModel.Valid))
+                    System.Threading.Interlocked.Increment(ref validNotificationCount);
+            };
+
+            inspector.ValidateSessionCommand.Execute(null);
+            await saveDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            for (int i = 0; i < 40 && deferredActions.Count < 2; i++)
+                await Task.Delay(15);
+
+            // Updates must remain queued on AppDispatcher until UI thread drains them
+            Assert.Equal(0, System.Threading.Volatile.Read(ref validNotificationCount));
+            Assert.Equal(string.Empty, latestStatus);
+            Assert.True(deferredActions.Count >= 2);
+
+            while (deferredActions.TryDequeue(out var queued))
+                queued();
+
+            Assert.True(System.Threading.Volatile.Read(ref validNotificationCount) >= 1);
+            Assert.False(avm.Valid);
+            Assert.False(string.IsNullOrWhiteSpace(latestStatus));
         }
     }
 }

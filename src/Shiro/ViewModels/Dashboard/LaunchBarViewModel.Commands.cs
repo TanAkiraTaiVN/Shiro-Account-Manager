@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -11,6 +12,7 @@ namespace Shiro.ViewModels
 {
     public sealed partial class LaunchBarViewModel
     {
+        private readonly ConcurrentDictionary<Account, byte> _closingAccounts = new(ReferenceEqualityComparer.Instance);
         public ICommand LaunchAccountCommand { get; private set; } = null!;
         public ICommand OpenHomeCommand { get; private set; } = null!;
         public ICommand JoinServerAccountCommand { get; private set; } = null!;
@@ -106,16 +108,30 @@ namespace Shiro.ViewModels
         {
             if (avm?.Model == null) return;
             var model = avm.Model;
+            if (!_closingAccounts.TryAdd(model, 0)) return;
+
             string username = avm.Username;
             _ = Task.Run(() =>
             {
-                bool closed = RobloxProcessService.CloseAccountRobloxProcess(model);
-                AppDispatcher.Post(() =>
+                try
                 {
-                    if (closed) ToastService.ShowSuccess(LocalizationService.Format("Main.ClosedRobloxForAccount", username));
-                    else ToastService.ShowInfo(LocalizationService.Format("Main.NoRobloxRunningForAccount", username));
-                    _refreshLiveProcessStatus();
-                });
+                    bool closed = RobloxProcessService.CloseAccountRobloxProcess(model);
+                    AppDispatcher.Post(() =>
+                    {
+                        if (closed) ToastService.ShowSuccess(LocalizationService.Format("Main.ClosedRobloxForAccount", username));
+                        else ToastService.ShowInfo(LocalizationService.Format("Main.NoRobloxRunningForAccount", username));
+                        _refreshLiveProcessStatus();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error($"[ExecuteCloseRobloxForAccount] {ex}");
+                    AppDispatcher.Post(() => _setStatus(LocalizationService.Format("Common.ErrorFormat", ex.Message)));
+                }
+                finally
+                {
+                    _closingAccounts.TryRemove(model, out _);
+                }
             });
         }
 

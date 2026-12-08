@@ -136,7 +136,7 @@ namespace Shiro.Services
                         _activeSockets.Count));
 
                 byte[] welcomeBytes = JsonSerializer.SerializeToUtf8Bytes(welcome, ShiroAppJson.Default.GatewayWelcomeMessage);
-                await SendSafeAsync(socket, gate, new ArraySegment<byte>(welcomeBytes), CancellationToken.None).ConfigureAwait(false);
+                await SendBoundedAsync(socket, gate, new ArraySegment<byte>(welcomeBytes)).ConfigureAwait(false);
 
                 byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(2048);
                 using var frameStream = new MemoryStream();
@@ -170,7 +170,7 @@ namespace Shiro.Services
                             byte[] pongBytes = JsonSerializer.SerializeToUtf8Bytes(
                                 new GatewayPongMessage("pong", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                                 ShiroAppJson.Default.GatewayPongMessage);
-                            await SendSafeAsync(socket, gate, new ArraySegment<byte>(pongBytes), CancellationToken.None).ConfigureAwait(false);
+                            await SendBoundedAsync(socket, gate, new ArraySegment<byte>(pongBytes)).ConfigureAwait(false);
                         }
                         frameStream.SetLength(0);
                     }
@@ -291,6 +291,13 @@ namespace Shiro.Services
             return utf8Span.SequenceEqual("\"ping\""u8) ||
                    utf8Span.IndexOf("\"type\":\"ping\""u8) >= 0 ||
                    utf8Span.IndexOf("\"type\": \"ping\""u8) >= 0;
+        }
+
+        private async Task SendBoundedAsync(WebSocket socket, SemaphoreSlim gate, ArraySegment<byte> segment)
+        {
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            sendCts.CancelAfter(DefaultBroadcastSendTimeoutMs);
+            await SendSafeAsync(socket, gate, segment, sendCts.Token).ConfigureAwait(false);
         }
 
         private static async Task SendSafeAsync(WebSocket socket, SemaphoreSlim gate, ArraySegment<byte> segment, CancellationToken ct = default)

@@ -223,11 +223,13 @@ namespace Shiro.AvaloniaUI.Views
                     return;
                 }
                 TryCommitInput();
+                e.Handled = true;
             }
             else if (e.Key == Key.Escape)
             {
                 _value = "/UC";
                 Close();
+                e.Handled = true;
             }
         }
 
@@ -236,11 +238,13 @@ namespace Shiro.AvaloniaUI.Views
             if (e.Key == Key.Enter)
             {
                 TryCommitInput();
+                e.Handled = true;
             }
             else if (e.Key == Key.Escape)
             {
                 _value = "/UC";
                 Close();
+                e.Handled = true;
             }
         }
     }

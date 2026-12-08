@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Shiro.Services;
 using Xunit;
 
@@ -154,6 +155,22 @@ namespace Shiro.Tests
             Assert.Null(info.data[1].ping);
             Assert.Equal("58.5", info.data[2].fps);
             Assert.Null(info.data[2].ping);
+        }
+
+        [Fact]
+        public void JoinGameInstancePayload_OmitsGameJoinAttemptIdWhenNull_AndIncludesWhenNonNull()
+        {
+            var omittedPayload = new JoinGameInstancePayload("job-123", 456);
+            string omittedJson = JsonSerializer.Serialize(omittedPayload, ShiroAppJson.Default.JoinGameInstancePayload);
+            Assert.Contains("\"gameId\":\"job-123\"", omittedJson, StringComparison.Ordinal);
+            Assert.Contains("\"placeId\":456", omittedJson, StringComparison.Ordinal);
+            Assert.Contains("\"isTeleport\":false", omittedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("gameJoinAttemptId", omittedJson, StringComparison.Ordinal);
+
+            var explicitPayload = new JoinGameInstancePayload("job-123", 456, "attempt-xyz", isTeleport: true);
+            string explicitJson = JsonSerializer.Serialize(explicitPayload, ShiroAppJson.Default.JoinGameInstancePayload);
+            Assert.Contains("\"gameJoinAttemptId\":\"attempt-xyz\"", explicitJson, StringComparison.Ordinal);
+            Assert.Contains("\"isTeleport\":true", explicitJson, StringComparison.Ordinal);
         }
     }
 }
